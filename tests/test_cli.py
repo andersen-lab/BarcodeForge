@@ -168,12 +168,10 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
     expected_subprocess_calls = [
         call(
             ["faToVcf", temp_files["alignment"], aligned_vcf_fn],
-            success_message=ANY,
             error_message_prefix=ANY,
         ),
         call(
             expected_usher_cmd,
-            success_message=ANY,
             error_message_prefix=ANY,
         ),
         call(
@@ -191,7 +189,6 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
                 "-T",
                 "8",
             ],
-            success_message=ANY,
             error_message_prefix=ANY,
         ),
         call(
@@ -209,7 +206,6 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
                 "-T",
                 "8",
             ],
-            success_message=ANY,
             error_message_prefix=ANY,
         ),
     ]
@@ -311,12 +307,10 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
     expected_subprocess_calls = [
         call(
             ["faToVcf", temp_files["alignment"], aligned_vcf_fn],
-            success_message=ANY,
             error_message_prefix=ANY,
         ),
         call(
             expected_usher_cmd,
-            success_message=ANY,
             error_message_prefix=ANY,
         ),
         call(
@@ -334,7 +328,6 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
                 "-T",
                 custom_threads,
             ],
-            success_message=ANY,
             error_message_prefix=ANY,
         ),
         call(
@@ -352,7 +345,6 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
                 "-T",
                 custom_threads,
             ],
-            success_message=ANY,
             error_message_prefix=ANY,
         ),
     ]
@@ -427,7 +419,6 @@ def test_barcode_command_nexus_tree(runner, temp_files, mocker):
     ]
     mock_run_subp.assert_any_call(
         expected_usher_cmd,
-        success_message=ANY,
         error_message_prefix=ANY,
     )
 
@@ -551,8 +542,7 @@ def test_barcode_command_directory_input_exits_2(runner, temp_files):
 
 
 def test_barcode_command_unknown_tree_extension_exits_1(runner, temp_files):
-    # typer.Abort raised by library code is handled by Typer: the error is printed,
-    # then "Aborted.", exit status 1 and no traceback.
+    # Library errors exit 1 without "Aborted." (which typer.Abort printed).
     tree_txt = temp_files["tmp_path"] / "tree.txt"
     tree_txt.write_text("((seq1:0.1,seq2:0.1):0.05,seq3:0.15);")
     args = [
@@ -565,7 +555,7 @@ def test_barcode_command_unknown_tree_extension_exits_1(runner, temp_files):
     result = runner.invoke(app, args)
     assert result.exit_code == 1
     assert "[ERROR] Unknown tree format" in result.output
-    assert "Aborted." in result.output
+    assert "Aborted" not in result.output
     assert "Traceback" not in result.output
 
 
@@ -630,7 +620,6 @@ def test_barcode_command_reference_not_first_in_alignment(runner, temp_files, mo
         # faToVcf and rerooting should use the corrected alignment, not the input.
         mock_run_subp.assert_any_call(
             ["faToVcf", corrected_alignment_fn, aligned_vcf_fn],
-            success_message=ANY,
             error_message_prefix=ANY,
         )
         assert (
@@ -687,3 +676,43 @@ def test_extract_auspice_data_command(runner, tmp_path):
     df = pd.read_csv(meta_out, sep="\t")
     assert set(df["name"]) == {"root", "A", "B"}
     assert list(df.columns) == ["name", "country"]
+
+
+def test_barcode_command_reports_steps_and_outputs(
+    runner, temp_files, mocker, monkeypatch
+):
+    monkeypatch.chdir(temp_files["tmp_path"])
+    for name in (
+        "run_subprocess_command",
+        "convert_nexus_to_newick",
+        "process_and_reroot_lineages",
+        "create_barcodes_from_lineage_paths",
+    ):
+        mocker.patch(f"barcodeforge.cli.{name}")
+    # Nothing to plot, so the plot isn't listed.
+    mocker.patch("barcodeforge.cli.create_barcode_plot", return_value=False)
+    args = [
+        "barcode",
+        temp_files["ref_genome"],
+        temp_files["alignment"],
+        temp_files["tree"],
+        temp_files["lineages"],
+        "--prefix",
+        "RSVa",
+    ]
+    result = runner.invoke(app, args, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+
+    lines = result.output.splitlines()
+    assert lines[0].strip() == f"BarcodeForge {__version__}"
+    assert any("Lineage prefix" in line and "RSVa" in line for line in lines)
+    assert [line for line in lines if line.startswith("[INFO] Step ")] == [
+        "[INFO] Step 1/7: Calling variants from the alignment (faToVcf)",
+        "[INFO] Step 2/7: Preparing the tree",
+        "[INFO] Step 3/7: Placing samples on the tree (usher)",
+        "[INFO] Step 4/7: Annotating lineages on the tree (matUtils annotate)",
+        "[INFO] Step 5/7: Extracting lineage paths (matUtils extract)",
+        "[INFO] Step 6/7: Rerooting lineage paths",
+        "[INFO] Step 7/7: Building barcodes and plot",
+    ]
+    assert lines[-1] == "[INFO] Done. Wrote RSVa-barcode.csv, auspice_tree.json"

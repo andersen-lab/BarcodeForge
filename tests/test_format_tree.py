@@ -137,7 +137,7 @@ def test_wrong_input_format_aborts_with_message(temp_dir, content, read_as, capl
     # Used to end in a dendropy traceback.
     tree_file = temp_dir / "tree.txt"
     tree_file.write_text(content)
-    with pytest.raises(typer.Abort):
+    with pytest.raises(typer.Exit):
         convert_nexus_to_newick(tree_file, temp_dir / "out.nwk", input_format=read_as)
     assert f"as a {read_as} tree" in caplog.text
 

@@ -148,10 +148,10 @@ def process_auspice_json(
             tree_json_data = json.load(fh)
     except FileNotFoundError:
         log.error(f"Tree JSON file not found at '{tree_json_path}'")
-        raise typer.Abort()
+        raise typer.Exit(1)
     except json.JSONDecodeError:
         log.error(f"Could not decode JSON from '{tree_json_path}'")
-        raise typer.Abort()
+        raise typer.Exit(1)
 
     tree = json_to_tree(tree_json_data)
 
@@ -166,7 +166,7 @@ def process_auspice_json(
             log.info(f"Tree successfully written to '{output_tree_path}'")
         except Exception as e:  # noqa: BLE001 - report any write failure as a CLI error
             log.error(f"Error writing Newick tree to '{output_tree_path}': {e}")
-            raise typer.Abort()
+            raise typer.Exit(1)
 
     if output_metadata_path:
         records = []
@@ -260,7 +260,7 @@ def process_auspice_json(
             log.info(f"Metadata successfully written to '{output_metadata_path}'")
         except Exception as e:  # noqa: BLE001 - report any write failure as a CLI error
             log.error(f"Error writing metadata to '{output_metadata_path}': {e}")
-            raise typer.Abort()
+            raise typer.Exit(1)
 
     if not output_tree_path and not output_metadata_path:
         # This case should be handled by the CLI command to require at least one output.

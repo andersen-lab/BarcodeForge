@@ -3,20 +3,24 @@
 import logging
 import math
 
-import matplotlib.pyplot as plt
 import pandas as pd
-import seaborn as sns
-from matplotlib.colors import ListedColormap
 
 log = logging.getLogger(__name__)
 
 
 def create_barcode_visualization(
     barcode_df_long: pd.DataFrame, chunk_size: int, output_path: str
-) -> None:
+) -> bool:
     """
     Generates and saves an optimized seaborn plot from a long-format barcode DataFrame.
+    Returns False, writing nothing, if there is nothing to plot.
     """
+    # Imported here: matplotlib's first-run INFO message would otherwise be printed
+    # by ete4's import-time logging setup. Also keeps `--help` fast.
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    from matplotlib.colors import ListedColormap
+
     # Filter, extract, pivot, and reshape
     df = barcode_df_long[barcode_df_long.z.ne(0)].copy()
     df[["Reference", "pos", "alt"]] = df.Mutation.str.extract(
@@ -25,7 +29,7 @@ def create_barcode_visualization(
     df = df.dropna(subset=["pos"])
     if df.empty:
         log.warning("No plottable mutations found; skipping barcode plot.")
-        return
+        return False
     df["pos"] = df["pos"].astype(int)
     wide = (
         df.drop(columns=["Mutation", "z"])
@@ -126,17 +130,21 @@ def create_barcode_visualization(
     plt.tight_layout()
     plt.savefig(output_path, bbox_inches="tight")
     plt.close(fig)
+    return True
 
 
 def create_barcode_plot(
     input_file_path: str, chunk_size: int, output_file_path: str
-) -> None:
+) -> bool:
     """
     Reads a barcode CSV file, transforms it to long format, and generates a plot.
 
     Args:
         input_file_path: Path to the input barcode CSV file.
         output_file_path: Path to save the generated plot.
+
+    Returns:
+        Whether the plot was written.
     """
     log.debug(f"Reading barcode data from: {input_file_path}")
     barcode_df = pd.read_csv(input_file_path, header=0, index_col=0)
@@ -147,4 +155,4 @@ def create_barcode_plot(
     barcode_df_long = barcode_df.stack().reset_index()
     barcode_df_long.columns = ["Lineage", "Mutation", "z"]
 
-    create_barcode_visualization(barcode_df_long, chunk_size, output_file_path)
+    return create_barcode_visualization(barcode_df_long, chunk_size, output_file_path)

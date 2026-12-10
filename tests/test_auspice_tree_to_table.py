@@ -76,7 +76,7 @@ def test_process_auspice_json_include_internal(tmp_path, sample_auspice_json):
 
 
 def test_process_auspice_json_missing_file(tmp_path, caplog):
-    with pytest.raises(typer.Abort):
+    with pytest.raises(typer.Exit):
         process_auspice_json(
             tree_json_path=str(tmp_path / "no.json"),
             output_metadata_path=str(tmp_path / "meta.tsv"),
@@ -90,7 +90,7 @@ def test_process_auspice_json_missing_file(tmp_path, caplog):
 def test_process_auspice_json_bad_json(tmp_path, caplog):
     bad_path = tmp_path / "bad.json"
     bad_path.write_text("not valid")
-    with pytest.raises(typer.Abort):
+    with pytest.raises(typer.Exit):
         process_auspice_json(
             tree_json_path=str(bad_path),
             output_metadata_path=None,

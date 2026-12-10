@@ -61,7 +61,7 @@ def convert_nexus_to_newick(
         reformat_tree (bool, optional): If True, reparse and rewrite the Newick file using ETE4
             to produce a cleaner string. Defaults to False.
     Raises:
-        typer.Abort: If the input file cannot be parsed in input_format (for example
+        typer.Exit: If the input file cannot be parsed in input_format (for example
             a Newick file read as Nexus, or a file with no tree in it).
         OSError: If the input file cannot be read or the output file cannot be written.
         NotImplementedError: If the input_format is not supported by DendroPy.
@@ -91,7 +91,7 @@ def convert_nexus_to_newick(
             f"Could not read '{input_file_str}' as a {input_format} tree. "
             f"Check the file or --tree-format. Details: {e}"
         )
-        raise typer.Abort() from e
+        raise typer.Exit(1) from e
     tree.write_to_path(output_file_str, schema="newick")
 
     if reformat_tree:

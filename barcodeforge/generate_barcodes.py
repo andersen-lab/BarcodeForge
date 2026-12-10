@@ -119,7 +119,7 @@ def check_no_flip_pairs(barcode_file: str):
     Args:
         barcode_file (str): Path to the barcode file to be tested.
     Raises:
-        typer.Abort: If flip pairs are found in the barcode file.
+        typer.Exit: If flip pairs are found in the barcode file.
     """
     df_barcodes = pd.read_csv(barcode_file, index_col=0)
     flipPairs = [
@@ -128,10 +128,10 @@ def check_no_flip_pairs(barcode_file: str):
         if (d[-1] + d[1 : len(d) - 1] + d[0]) in df_barcodes.columns
     ]
     if len(flipPairs) == 0:
-        log.info("PASS: no flip pairs found in the generated barcode file.")
+        log.debug("PASS: no flip pairs found in the generated barcode file.")
     else:
         log.error(f"FAIL: flip pairs found: {flipPairs}")
-        raise typer.Abort()
+        raise typer.Exit(1)
 
 
 def check_allele_consistency(df_barcodes: pd.DataFrame):
@@ -152,7 +152,7 @@ def check_allele_consistency(df_barcodes: pd.DataFrame):
         log.error(
             f"Position {pos} has multiple reference alleles: {', '.join(repr(a) for a in conflicting)}"
         )
-        raise typer.Abort()
+        raise typer.Exit(1)
 
     # Convert to presence/absence before summing per position per lineage,
     # so only distinct alleles are counted (not raw mutation counts).
@@ -165,7 +165,7 @@ def check_allele_consistency(df_barcodes: pd.DataFrame):
         log.error(
             f"Position {offending_pos} has multiple alternative alleles in lineages: {lineages}"
         )
-        raise typer.Abort()
+        raise typer.Exit(1)
 
 
 def identify_chains(df_barcodes: pd.DataFrame) -> list:
@@ -272,17 +272,17 @@ def create_barcodes_from_lineage_paths(
     log.debug("Parsing tree paths...")
     df = parse_tree_paths(df)
 
-    log.info("Converting to barcodes...")
+    log.debug("Converting to barcodes...")
     df_barcodes = convert_to_barcodes(df)
 
     if prefix and prefix.strip() != "":
-        log.info(f"Adding prefix '{prefix}' to lineage names...")
+        log.debug(f"Adding prefix '{prefix}' to lineage names...")
         df_barcodes.index = [prefix + "-" + str(i) for i in df_barcodes.index]
 
-    log.info("Performing reversion checking...")
+    log.debug("Performing reversion checking...")
     df_barcodes = reversion_checking(df_barcodes)
 
-    log.info("Checking mutation chains...")
+    log.debug("Checking mutation chains...")
     df_barcodes = check_mutation_chain(df_barcodes)
 
     log.debug("Replacing underscores with dashes in lineage names...")
@@ -296,7 +296,7 @@ def create_barcodes_from_lineage_paths(
         df_barcodes = df_barcodes.drop(index="unclassified")
 
     df_barcodes.to_csv(output_file_path)
-    log.info(f"Barcode file saved to: {output_file_path}")
+    log.debug(f"Barcode file saved to: {output_file_path}")
 
     # Test for flip pairs in the final output file
     check_no_flip_pairs(output_file_path)

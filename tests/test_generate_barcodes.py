@@ -136,12 +136,12 @@ def test_check_allele_consistency():
 
     # Invalid: conflicting reference alleles at position 123 (A vs C)
     df_conflicting_refs = pd.DataFrame({"A123T": [1, 0], "C123G": [0, 1]})
-    with pytest.raises(typer.Abort):
+    with pytest.raises(typer.Exit):
         check_allele_consistency(df_conflicting_refs)
 
     # Invalid: lineage carries two distinct alleles at the same position
     df_multi_alt = pd.DataFrame({"A123T": [1], "A123C": [1]}, index=["lin1"])
-    with pytest.raises(typer.Abort):
+    with pytest.raises(typer.Exit):
         check_allele_consistency(df_multi_alt)
 
 
@@ -169,7 +169,7 @@ def temp_barcode_file_with_flips(tmp_path):
 
 
 def test_test_no_flip_pairs_with_flips(temp_barcode_file_with_flips):
-    with pytest.raises(typer.Abort):
+    with pytest.raises(typer.Exit):
         check_no_flip_pairs(
             str(temp_barcode_file_with_flips)
         )  # Renamed from test_no_flip_pairs
