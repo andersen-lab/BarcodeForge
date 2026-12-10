@@ -151,7 +151,7 @@ def test_derive_root_sequence():
 
 
 def test_derive_root_sequence_no_samples_aborts():
-    with pytest.raises(typer.Abort):
+    with pytest.raises(typer.Exit):
         _derive_root_sequence([])
 
 
@@ -360,7 +360,7 @@ def test_process_and_reroot_lineages_warning_missing_sample_in_fasta(
     expected_warning_call_substr = "1 out of 2 samples"
     assert expected_warning_call_substr in caplog.text
 
-    # The per-sample message is DEBUG level, so it isn't shown without --debug
+    # The per-sample message is DEBUG.
     per_sample_warning_substr = (
         "Sample sampleMissing not found in FASTA file. Skipping."
     )
@@ -389,7 +389,6 @@ def test_process_and_reroot_lineages_debug_shows_per_sample_warning(
     tmp_path,
     caplog,
 ):
-    # With --debug (DEBUG level), the per-sample message is shown for each missing sample
     muts_content = "sampleA\tgene1:A2T,A7G\nsampleMissing\tgene1:C1G"
     muts_file = tmp_path / "debug_missing_muts.tsv"
     muts_file.write_text(muts_content)
@@ -412,7 +411,6 @@ def test_process_and_reroot_lineages_debug_shows_per_sample_warning(
         output_rerooted_lineage_paths_path=str(output_rerooted_lineages),
     )
 
-    # Verify the per-sample message IS shown at DEBUG level
     per_sample_warning_substr = (
         "Sample sampleMissing not found in FASTA file. Skipping."
     )

@@ -83,7 +83,7 @@ def _derive_root_sequence(root_seqs):
             "Cannot infer a root sequence: none of the samples in the mutations "
             "file were found in the alignment FASTA."
         )
-        raise typer.Abort()
+        raise typer.Exit(1)
     # for each position in the sequence get the most common nucleotide and add it to the consensus sequence
     consensus_root = ""
     for i in range(len(root_seqs[0].seq)):
@@ -140,7 +140,7 @@ def process_and_reroot_lineages(
 
     # if reference in the sample mutations file, use that as the root
     if sample_muts_df[sample_muts_df["sample"] == ref.id].shape[0] > 0:
-        log.info(f"Reference {ref.id} is present in sample mutations file.")
+        log.debug(f"Reference {ref.id} is present in sample mutations file.")
         additional_muts = _reverse_mutations_to_root(
             _extract_mutations(
                 sample_muts_df[sample_muts_df["sample"] == ref.id].iloc[0]
@@ -172,7 +172,7 @@ def process_and_reroot_lineages(
             )
             seq = seqs.get(sample_id, None)
             if seq is None:
-                # Shown only with --debug; the warning above summarises the missing samples.
+                # The warning above already gives the count.
                 log.debug(f"Sample {sample_id} not found in FASTA file. Skipping.")
                 continue
             root_seqs.append(_construct_root_sequence(root_muts, seq))
@@ -184,7 +184,7 @@ def process_and_reroot_lineages(
     # convert to dataframe and save as csv
     df = pd.DataFrame.from_dict(additional_muts, orient="index")
     df.to_csv(output_additional_muts_path, sep="\t", index_label="position")
-    log.info(f"Additional mutations saved to {output_additional_muts_path}")
+    log.debug(f"Additional mutations saved to {output_additional_muts_path}")
 
     lineage_paths_df = _parse_tree_paths(
         pd.read_csv(input_lineage_paths_path, sep="\t").fillna("")
@@ -228,4 +228,4 @@ def process_and_reroot_lineages(
         )
 
     lineage_paths_df.to_csv(output_rerooted_lineage_paths_path, sep="\t")
-    log.info(f"Rerooted lineage paths saved to {output_rerooted_lineage_paths_path}")
+    log.debug(f"Rerooted lineage paths saved to {output_rerooted_lineage_paths_path}")
