@@ -1,4 +1,4 @@
-"""Plot barcode from CSV file."""
+"""Plot a barcode file."""
 
 import logging
 import math
@@ -137,17 +137,17 @@ def create_barcode_plot(
     input_file_path: str, chunk_size: int, output_file_path: str
 ) -> bool:
     """
-    Reads a barcode CSV file, transforms it to long format, and generates a plot.
+    Reads a barcode Feather file, transforms it to long format, and generates a plot.
 
     Args:
-        input_file_path: Path to the input barcode CSV file.
+        input_file_path: Path to the input barcode Feather file.
         output_file_path: Path to save the generated plot.
 
     Returns:
         Whether the plot was written.
     """
     log.debug(f"Reading barcode data from: {input_file_path}")
-    barcode_df = pd.read_csv(input_file_path, header=0, index_col=0)
+    barcode_df = pd.read_feather(input_file_path).set_index("index")
 
     log.debug(f"Barcode DataFrame shape: {barcode_df.shape}")
     log.debug(f"Barcode DataFrame columns: {barcode_df.columns.tolist()}")

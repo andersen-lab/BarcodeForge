@@ -77,7 +77,7 @@ ADVANCED_OPTIONS = "Advanced options"
         "Example:\n\n"
         "    barcodeforge barcode reference.fasta aligned.fasta tree.nwk \\\n"
         "        lineages.tsv --threads 4 --prefix RSVa\n\n"
-        "This writes RSVa-barcode.csv, RSVa-barcode_plot.pdf and auspice_tree.json. "
+        "This writes RSVa-barcode.feather, RSVa-barcode_plot.pdf and auspice_tree.json. "
         "Other intermediate files go in barcodeforge_workdir/."
     )
 )
@@ -312,21 +312,21 @@ def barcode(
 
     log_step(7, "Building barcodes and plot")
     base_name = f"{clean_prefix}-barcode" if clean_prefix else "barcode"
-    csv_path = f"{base_name}.csv"
+    barcode_path = f"{base_name}.feather"
     plot_output_path = f"{base_name}_plot.pdf"
 
     create_barcodes_from_lineage_paths(
         input_file_path=os.path.join(intermediate_dir, "rerooted_lineage_paths.txt"),
-        output_file_path=csv_path,
+        output_file_path=barcode_path,
         prefix=clean_prefix,
     )
     plotted = create_barcode_plot(
-        input_file_path=csv_path,
+        input_file_path=barcode_path,
         chunk_size=plot_chunk_size,
         output_file_path=plot_output_path,
     )
 
-    outputs = [csv_path, plot_output_path, "auspice_tree.json"]
+    outputs = [barcode_path, plot_output_path, "auspice_tree.json"]
     if not plotted:
         outputs.remove(plot_output_path)
     log.info(f"Done. Wrote {', '.join(outputs)}")

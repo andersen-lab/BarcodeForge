@@ -134,11 +134,11 @@ def test_barcode_command_runs_each_step(
     base = f"{prefix}-barcode" if prefix else "barcode"
     mocks["create_barcodes_from_lineage_paths"].assert_called_once_with(
         input_file_path=f"{w}/rerooted_lineage_paths.txt",
-        output_file_path=f"{base}.csv",
+        output_file_path=f"{base}.feather",
         prefix=prefix,
     )
     mocks["create_barcode_plot"].assert_called_once_with(
-        input_file_path=f"{base}.csv",
+        input_file_path=f"{base}.feather",
         chunk_size=100,
         output_file_path=f"{base}_plot.pdf",
     )
@@ -165,7 +165,7 @@ def test_barcode_command_output(runner, files, mocker):
         "[INFO] Step 6/7: Rerooting lineage paths",
         "[INFO] Step 7/7: Building barcodes and plot",
     ]
-    assert lines[-1] == "[INFO] Done. Wrote RSVa-barcode.csv, auspice_tree.json"
+    assert lines[-1] == "[INFO] Done. Wrote RSVa-barcode.feather, auspice_tree.json"
 
 
 def test_barcode_command_puts_reference_first(runner, files, mocker):

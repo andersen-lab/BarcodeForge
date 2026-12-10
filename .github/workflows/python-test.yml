@@ -55,6 +55,9 @@ jobs:
       - name: Run barcode generation test
         run: |
           barcodeforge --debug barcode barcodeforge/assets/reference.fasta barcodeforge/assets/aligned.fasta barcodeforge/assets/tree.nwk barcodeforge/assets/lineages.tsv --matutils-overlap 0.8 --threads 4 --prefix RSVa
+          # The expected barcode is stored as CSV so changes to it show in PR diffs.
+          # Feather bytes can differ between pyarrow versions, so compare as CSV.
+          python -c 'import pandas as pd; pd.read_feather("RSVa-barcode.feather").set_index("index").rename_axis(None).to_csv("RSVa-barcode.csv")'
           diff -q RSVa-barcode.csv barcodeforge/assets/RSVa-barcode.csv || (echo "Files are not identical!" && exit 1)
 
   lint:
