@@ -37,7 +37,9 @@ jobs:
           global-environments: |
             usher --channel conda-forge --channel bioconda
             ucsc-fatovcf --channel conda-forge --channel bioconda
-          global-cache: true
+          # No global-cache: a restored cache brings back the environments but not the
+          # executables in ~/.pixi/bin, and pixi then skips re-exposing them. Installing
+          # both tools without the cache takes about 5 seconds.
 
       - name: Install
         run: pip install '.[dev-requirements,test-requirements]'
