@@ -44,6 +44,11 @@ jobs:
       - name: Install
         run: pip install '.[dev-requirements,test-requirements]'
 
+      # ty needs the installed dependencies to resolve imports, so it runs here rather
+      # than in the lint job. The target Python version is set in pyproject.toml.
+      - name: Type check
+        run: ty check --python "$(which python)"
+
       - name: Test
         run: pytest -vvv --tb=short
 
@@ -56,17 +61,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python
-      uses: actions/setup-python@v7
+    # Installs the ruff version pinned in pyproject.toml's dev-requirements.
+    - name: Install ruff
+      uses: astral-sh/ruff-action@v4.1.0
       with:
-        python-version: '3.10'
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install black
-    - name: Lint with Black
-      run: |
-        black --check .
+        args: "--version"
+    - name: Check formatting
+      run: ruff format --check .
+    - name: Lint
+      run: ruff check .
 
   version-consistency:
     name: Version consistency
