@@ -119,7 +119,7 @@ def check_no_flip_pairs(barcode_file: str):
     Raises:
         typer.Exit: If flip pairs are found in the barcode file.
     """
-    df_barcodes = pd.read_csv(barcode_file, index_col=0)
+    df_barcodes = pd.read_feather(barcode_file).set_index("index")
     flipPairs = [
         (d, d[-1] + d[1 : len(d) - 1] + d[0])
         for d in df_barcodes.columns
@@ -257,11 +257,12 @@ def create_barcodes_from_lineage_paths(
     input_file_path: str, output_file_path: str, prefix: str = ""
 ):
     """
-    Generates a barcode CSV file from a lineage paths TSV file.
+    Generates a barcode Feather file from a lineage paths TSV file.
 
     Args:
         input_file_path: Path to the input lineage paths file (TSV format from matUtils extract -C).
-        output_file_path: Path to save the generated barcodes (CSV format).
+        output_file_path: Path to save the generated barcodes (Feather format, with
+            the lineage names in an `index` column, which is how Freyja reads them).
         prefix: Optional prefix to add to lineage names in the barcode file.
     """
     log.debug(f"Reading lineage paths from: {input_file_path}")
@@ -293,7 +294,7 @@ def create_barcodes_from_lineage_paths(
     if "unclassified" in df_barcodes.index:
         df_barcodes = df_barcodes.drop(index="unclassified")
 
-    df_barcodes.to_csv(output_file_path)
+    df_barcodes.reset_index(names="index").to_feather(output_file_path)
     log.debug(f"Barcode file saved to: {output_file_path}")
 
     # Test for flip pairs in the final output file

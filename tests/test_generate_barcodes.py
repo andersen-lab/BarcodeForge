@@ -93,8 +93,9 @@ def test_check_allele_consistency(columns, index, expectation):
     ],
 )
 def test_check_no_flip_pairs(tmp_path, columns, expectation):
-    path = tmp_path / "barcodes.csv"
-    pd.DataFrame([[1, 0], [0, 1]], index=["L1", "L2"], columns=columns).to_csv(path)
+    path = tmp_path / "barcodes.feather"
+    barcodes = pd.DataFrame([[1, 0], [0, 1]], index=["L1", "L2"], columns=columns)
+    barcodes.reset_index(names="index").to_feather(path)
     with expectation:
         check_no_flip_pairs(str(path))
 
@@ -102,8 +103,10 @@ def test_check_no_flip_pairs(tmp_path, columns, expectation):
 def test_create_barcodes_from_lineage_paths(tmp_path):
     paths = tmp_path / "lineage_paths.tsv"
     paths.write_text("clade\tfrom_tree_root\nLineageA\t>A123T>T456C\nLineageB\t>G789A")
-    out = tmp_path / "barcodes.csv"
+    out = tmp_path / "barcodes.feather"
     create_barcodes_from_lineage_paths(str(paths), str(out))
-    assert out.read_text() == (
+    # Read the way Freyja reads it.
+    barcodes = pd.read_feather(out).set_index("index").rename_axis(None)
+    assert barcodes.to_csv() == (
         ",A123T,T456C,G789A\nLineageA,1.0,1.0,0.0\nLineageB,0.0,0.0,1.0\n"
     )
