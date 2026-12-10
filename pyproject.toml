@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 dependencies = [
     "dendropy>=4.5.2",
     "ete4>=4.3.0",
-    "rich-click>=1.6.0",
+    "typer>=0.29",
     "rich>=10.0.0",
     "six>=1.17.0",
     "numpy>=1.20.0",
@@ -49,7 +49,7 @@ include = ["barcodeforge*"]
 exclude = ["tests*"]
 
 [project.scripts]
-barcodeforge = "barcodeforge.cli:cli"
+barcodeforge = "barcodeforge.cli:app"
 
 [tool.ruff]
 target-version = "py311"

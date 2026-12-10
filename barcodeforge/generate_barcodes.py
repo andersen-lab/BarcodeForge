@@ -3,7 +3,7 @@
 # This script is a modified version of the https://github.com/andersen-lab/Freyja/blob/main/freyja/convert_paths2barcodes.py
 
 import pandas as pd
-import rich_click as click
+import typer
 
 from .utils import print_error, print_info, print_success, sortFun
 
@@ -115,7 +115,7 @@ def check_no_flip_pairs(barcode_file: str):
     Args:
         barcode_file (str): Path to the barcode file to be tested.
     Raises:
-        click.Abort: If flip pairs are found in the barcode file.
+        typer.Abort: If flip pairs are found in the barcode file.
     """
     df_barcodes = pd.read_csv(barcode_file, index_col=0)
     flipPairs = [
@@ -127,7 +127,7 @@ def check_no_flip_pairs(barcode_file: str):
         print_success("PASS: no flip pairs found in the generated barcode file.")
     else:
         print_error(f"FAIL: flip pairs found: {flipPairs}")
-        raise click.Abort()
+        raise typer.Abort()
 
 
 def check_allele_consistency(df_barcodes: pd.DataFrame):
@@ -148,7 +148,7 @@ def check_allele_consistency(df_barcodes: pd.DataFrame):
         print_error(
             f"Position {pos} has multiple reference alleles: {', '.join(repr(a) for a in conflicting)}"
         )
-        raise click.Abort()
+        raise typer.Abort()
 
     # Convert to presence/absence before summing per position per lineage,
     # so only distinct alleles are counted (not raw mutation counts).
@@ -161,7 +161,7 @@ def check_allele_consistency(df_barcodes: pd.DataFrame):
         print_error(
             f"Position {offending_pos} has multiple alternative alleles in lineages: {lineages}"
         )
-        raise click.Abort()
+        raise typer.Abort()
 
 
 def identify_chains(df_barcodes: pd.DataFrame) -> list:

@@ -4,6 +4,7 @@ from unittest.mock import MagicMock  # For console mocking
 
 import pandas as pd
 import pytest
+import typer
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 from rich.console import Console  # For console spec
@@ -148,6 +149,11 @@ def test_derive_root_sequence():
     # Pos 3: C (all) -> C
     consensus = _derive_root_sequence(root_seqs)
     assert consensus == "AGTC"
+
+
+def test_derive_root_sequence_no_samples_aborts():
+    with pytest.raises(typer.Abort):
+        _derive_root_sequence([])
 
 
 def test_sanitize_mutation_data():

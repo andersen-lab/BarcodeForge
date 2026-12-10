@@ -1,8 +1,9 @@
 import os
 import re
 import subprocess
+from enum import StrEnum
 
-import rich_click as click
+import typer
 from Bio import SeqIO
 from rich.console import Console
 
@@ -38,9 +39,20 @@ def print_debug(msg: str) -> None:
     console.print(f"[DEBUG] {msg}", style=STYLES["debug"], markup=False)
 
 
+class TreeFormat(StrEnum):
+    """Tree file formats accepted by `--tree-format`.
+
+    Members are plain strings ("newick", "nexus"), so they can be passed straight to
+    dendropy and compared with string literals.
+    """
+
+    NEWICK = "newick"
+    NEXUS = "nexus"
+
+
 def resolve_tree_format(
     tree_path: str, specified_format: str | None, debug: bool
-) -> str:
+) -> TreeFormat:
     """
     Resolves the format of a phylogenetic tree file based on its extension or specified_format.
     Args:
@@ -48,18 +60,21 @@ def resolve_tree_format(
         specified_format (str | None): User-specified format ('newick' or 'nexus').
         debug (bool): If True, prints debug information.
     Returns:
-        str: Resolved format ('newick' or 'nexus').
+        TreeFormat: Resolved format (TreeFormat.NEWICK or TreeFormat.NEXUS).
     Raises:
-        click.Abort: If the format cannot be determined and no format is specified.
+        typer.Abort: If the format cannot be determined and no format is specified.
+        ValueError: If specified_format is not a TreeFormat value.
     """
-    resolved_format = specified_format
-    if not resolved_format:
+    if specified_format:
+        # Case-insensitive, like the --tree-format option.
+        resolved_format = TreeFormat(specified_format.lower())
+    else:
         _, ext = os.path.splitext(tree_path)
         ext_lower = ext.lower()
         if ext_lower in [".nwk", ".newick"]:
-            resolved_format = "newick"
+            resolved_format = TreeFormat.NEWICK
         elif ext_lower == ".nexus":
-            resolved_format = "nexus"
+            resolved_format = TreeFormat.NEXUS
         else:
             print_error(
                 f"Unknown tree format for file '{tree_path}'. Extension '{ext}' is not recognized."
@@ -67,7 +82,7 @@ def resolve_tree_format(
             print_error(
                 "Please specify the format using --tree-format ('newick' or 'nexus')."
             )
-            raise click.Abort()
+            raise typer.Abort()
 
     if debug:
         print_debug(f"Resolved tree format for '{tree_path}': {resolved_format}")
@@ -100,7 +115,7 @@ def ensure_reference_is_first_in_alignment(
         str: Path to the alignment to use downstream (the original path if no
             change was needed, otherwise ``output_alignment_path``).
     Raises:
-        click.Abort: If the alignment is empty, or the reference genome length
+        typer.Abort: If the alignment is empty, or the reference genome length
             does not match the aligned sequence length.
     """
     try:
@@ -111,12 +126,12 @@ def ensure_reference_is_first_in_alignment(
             f"Reference genome '{reference_genome_path}' must contain exactly one "
             f"sequence ({e})."
         )
-        raise click.Abort()
+        raise typer.Abort()
     records = list(SeqIO.parse(alignment_path, "fasta"))
 
     if not records:
         print_error(f"Alignment file '{alignment_path}' contains no sequences.")
-        raise click.Abort()
+        raise typer.Abort()
 
     if records[0].id == ref.id:
         if debug:
@@ -138,7 +153,7 @@ def ensure_reference_is_first_in_alignment(
             f"({alignment_width}). faToVcf requires all sequences to be the same length. "
             f"Please provide a reference that is aligned to the same coordinates as the alignment."
         )
-        raise click.Abort()
+        raise typer.Abort()
 
     # Drop any existing record that shares the reference id to avoid duplicate
     # sample names, then place the reference genome first.
@@ -167,7 +182,7 @@ def run_subprocess_command(
     Returns:
         bool: True if the command was executed successfully.
     Raises:
-        click.Abort: If the command fails or is not found.
+        typer.Abort: If the command fails or is not found.
     """
     if debug:
         print_debug(f"Running command: {' '.join(cmd)}")
@@ -186,12 +201,12 @@ def run_subprocess_command(
         print_error(
             f"{error_message_prefix}: {cmd[0]} command not found. Please ensure it is installed and in your PATH."
         )
-        raise click.Abort()
+        raise typer.Abort()
     except PermissionError:
         print_error(
             f"{error_message_prefix}: {cmd[0]} is not executable. Please check its file permissions."
         )
-        raise click.Abort()
+        raise typer.Abort()
     except subprocess.CalledProcessError as e:
         print_error(f"{error_message_prefix} {cmd[0]}: {e}")
         if debug:
@@ -199,7 +214,7 @@ def run_subprocess_command(
                 print_debug(f"{cmd[0]} stdout:\n{e.stdout}")
             if e.stderr:
                 print_debug(f"{cmd[0]} stderr:\n{e.stderr}")
-        raise click.Abort()
+        raise typer.Abort()
 
 
 def sortFun(x: str) -> int:

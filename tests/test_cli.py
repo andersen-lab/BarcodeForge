@@ -5,12 +5,13 @@ from unittest.mock import ANY, MagicMock, call
 
 import pandas as pd
 import pytest
-from click.testing import CliRunner
+import typer.rich_utils
 from rich.console import Console
+from typer.testing import CliRunner
 
 import barcodeforge.utils
 from barcodeforge import __version__
-from barcodeforge.cli import cli
+from barcodeforge.cli import app
 from barcodeforge.utils import STYLES
 
 
@@ -22,8 +23,14 @@ def create_dummy_file(path, content=""):
 
 
 @pytest.fixture
-def runner():
-    return CliRunner()
+def runner(monkeypatch):
+    # Typer styles its output as if for a terminal when GITHUB_ACTIONS (or FORCE_COLOR)
+    # is set, and the ANSI codes split strings such as "--install-completion". Typer
+    # reads those variables once, at import, so the setting is switched off directly.
+    monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
+    # A wide terminal, so Rich doesn't wrap help and error text mid-phrase. At CI's
+    # 80 columns, a long temp path split "is a directory" across two lines.
+    return CliRunner(env={"COLUMNS": "200"})
 
 
 @pytest.fixture
@@ -53,19 +60,44 @@ def temp_files(tmp_path):
 
 
 def test_cli_version(runner):
-    result = runner.invoke(cli, ["--version"])
+    result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.output.strip() == f"cli version {__version__}"
+    assert result.output.strip() == f"barcodeforge version {__version__}"
+
+
+def test_cli_version_skipped_during_shell_completion(runner):
+    # Completing after `--version` must not print the version into the completion
+    # script, which the shell evaluates.
+    result = runner.invoke(
+        app,
+        [],
+        prog_name="barcodeforge",
+        env={
+            "_BARCODEFORGE_COMPLETE": "complete_zsh",
+            "_TYPER_COMPLETE_ARGS": "barcodeforge --version ",
+        },
+    )
+    assert result.exit_code == 0
+    assert "barcodeforge version" not in result.output
+    assert "extract-auspice-data" in result.output
 
 
 def test_cli_help(runner):
-    result = runner.invoke(cli, ["--help"])
+    result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "Usage:" in result.output
+    assert "--install-completion" in result.output
+
+
+def test_cli_no_args_shows_help(runner):
+    result = runner.invoke(app, [])
+    assert result.exit_code == 2
+    assert "Usage:" in result.output
+    assert "extract-auspice-data" in result.output
 
 
 def test_barcode_command_help(runner):
-    result = runner.invoke(cli, ["barcode", "--help"])
+    result = runner.invoke(app, ["barcode", "--help"])
     assert result.exit_code == 0
     assert "REFERENCE_GENOME" in result.output
 
@@ -103,7 +135,7 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
         temp_files["tree"],
         temp_files["lineages"],
     ]
-    result = runner.invoke(cli, args, catch_exceptions=False)
+    result = runner.invoke(app, args, catch_exceptions=False)
     assert result.exit_code == 0, f"CLI failed: {result.output}"
 
     intermediate_dir = "barcodeforge_workdir"
@@ -249,7 +281,7 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
         "--matutils-overlap",
         str(custom_matutils_overlap),
     ]
-    result = runner.invoke(cli, args, catch_exceptions=False)
+    result = runner.invoke(app, args, catch_exceptions=False)
     assert result.exit_code == 0, f"CLI failed: {result.output}"
 
     intermediate_dir = "barcodeforge_workdir"
@@ -387,7 +419,7 @@ def test_barcode_command_nexus_tree(runner, temp_files, mocker):
         "--tree-format",
         "nexus",
     ]
-    result = runner.invoke(cli, args, catch_exceptions=False)
+    result = runner.invoke(app, args, catch_exceptions=False)
     assert result.exit_code == 0, f"CLI failed: {result.output}"
 
     intermediate_dir = "barcodeforge_workdir"
@@ -441,7 +473,7 @@ def test_barcode_command_newick_tree_reformat(runner, temp_files, mocker):
         "--tree-format",
         "newick",
     ]
-    result = runner.invoke(cli, args, catch_exceptions=False)
+    result = runner.invoke(app, args, catch_exceptions=False)
     assert result.exit_code == 0, f"CLI failed: {result.output}"
 
     converted_tree_fn = "barcodeforge_workdir/converted_tree.nwk"
@@ -479,7 +511,7 @@ def test_barcode_command_debug_flag(runner, temp_files, mocker):
         temp_files["lineages"],
     ]
 
-    result = runner.invoke(cli, args, catch_exceptions=False)
+    result = runner.invoke(app, args, catch_exceptions=False)
     assert result.exit_code == 0, f"CLI command failed: {result.output}"
 
     intermediate_dir = "barcodeforge_workdir"
@@ -536,9 +568,69 @@ def test_barcode_command_missing_file(runner, temp_files):
         temp_files["tree"],
         temp_files["lineages"],
     ]
-    result = runner.invoke(cli, args)
+    result = runner.invoke(app, args)
     assert result.exit_code != 0
     assert "Invalid value for 'ALIGNMENT'" in result.output
+
+
+def test_barcode_command_directory_input_exits_2(runner, temp_files):
+    args = [
+        "barcode",
+        temp_files["ref_genome"],
+        temp_files["alignment"],
+        str(temp_files["tmp_path"]),
+        temp_files["lineages"],
+    ]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert "Invalid value for 'TREE'" in result.output
+    assert "is a directory" in result.output
+
+
+def test_barcode_command_unknown_tree_extension_exits_1(runner, temp_files):
+    # typer.Abort raised by library code is handled by Typer: the error is printed,
+    # then "Aborted.", exit status 1 and no traceback.
+    tree_txt = temp_files["tmp_path"] / "tree.txt"
+    tree_txt.write_text("((seq1:0.1,seq2:0.1):0.05,seq3:0.15);")
+    args = [
+        "barcode",
+        temp_files["ref_genome"],
+        temp_files["alignment"],
+        str(tree_txt),
+        temp_files["lineages"],
+    ]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert "[ERROR] Unknown tree format" in result.output
+    assert "Aborted." in result.output
+    assert "Traceback" not in result.output
+
+
+def test_barcode_command_wrong_tree_format_exits_1(runner, temp_files, mocker):
+    # A Newick tree passed with --tree-format nexus used to crash with dendropy's traceback.
+    # Stub the external tools so the run gets as far as reading the tree.
+    mocker.patch("barcodeforge.cli.run_subprocess_command", return_value=True)
+    args = [
+        "barcode",
+        temp_files["ref_genome"],
+        temp_files["alignment"],
+        temp_files["tree"],
+        temp_files["lineages"],
+        "--tree-format",
+        "nexus",
+    ]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert "[ERROR] Could not read" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_extract_auspice_data_bad_json_exits_1(runner, tmp_path):
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("not valid")
+    result = runner.invoke(app, ["extract-auspice-data", str(bad_json)])
+    assert result.exit_code == 1
+    assert "[ERROR] Could not decode JSON" in result.output
 
 
 def test_barcode_command_reference_not_first_in_alignment(runner, temp_files, mocker):
@@ -570,7 +662,7 @@ def test_barcode_command_reference_not_first_in_alignment(runner, temp_files, mo
         temp_files["lineages"],
     ]
     try:
-        result = runner.invoke(cli, args, catch_exceptions=False)
+        result = runner.invoke(app, args, catch_exceptions=False)
         assert result.exit_code == 0, f"CLI failed: {result.output}"
 
         # faToVcf and rerooting should use the corrected alignment, not the input.
@@ -614,7 +706,7 @@ def test_extract_auspice_data_command(runner, tmp_path):
     tree_out = tmp_path / "tree.nwk"
 
     result = runner.invoke(
-        cli,
+        app,
         [
             "extract-auspice-data",
             str(json_path),

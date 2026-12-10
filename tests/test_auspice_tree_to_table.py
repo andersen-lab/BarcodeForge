@@ -1,9 +1,9 @@
 import json
 from unittest.mock import patch
 
-import click
 import pandas as pd
 import pytest
+import typer
 from rich.console import Console
 
 import barcodeforge.utils
@@ -82,7 +82,7 @@ def test_process_auspice_json_missing_file(tmp_path):
     recording_console = Console(record=True)
     with (
         patch.object(barcodeforge.utils, "console", recording_console),
-        pytest.raises(click.Abort),
+        pytest.raises(typer.Abort),
     ):
         process_auspice_json(
             tree_json_path=str(tmp_path / "no.json"),
@@ -100,7 +100,7 @@ def test_process_auspice_json_bad_json(tmp_path):
     recording_console = Console(record=True)
     with (
         patch.object(barcodeforge.utils, "console", recording_console),
-        pytest.raises(click.Abort),
+        pytest.raises(typer.Abort),
     ):
         process_auspice_json(
             tree_json_path=str(bad_path),

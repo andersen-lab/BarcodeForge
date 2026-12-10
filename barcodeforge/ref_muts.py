@@ -2,7 +2,7 @@ import re
 from collections import OrderedDict
 
 import pandas as pd
-import rich_click as click
+import typer
 from Bio import SeqIO
 
 from .utils import (
@@ -88,7 +88,7 @@ def _derive_root_sequence(root_seqs):
             "Cannot infer a root sequence: none of the samples in the mutations "
             "file were found in the alignment FASTA."
         )
-        raise click.Abort()
+        raise typer.Abort()
     # for each position in the sequence get the most common nucleotide and add it to the consensus sequence
     consensus_root = ""
     for i in range(len(root_seqs[0].seq)):

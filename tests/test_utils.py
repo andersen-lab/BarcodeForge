@@ -2,8 +2,8 @@ import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
-import click
 import pytest
+import typer
 from Bio import SeqIO
 from rich.console import Console
 
@@ -62,7 +62,7 @@ def test_ensure_reference_first_length_mismatch_aborts(tmp_path):
     mock_console = MagicMock(spec=Console)
     with (
         patch.object(barcodeforge.utils, "console", mock_console),
-        pytest.raises(click.Abort),
+        pytest.raises(typer.Abort),
     ):
         ensure_reference_is_first_in_alignment(ref, aln, out, debug=False)
     assert not Path(out).exists()
@@ -74,7 +74,7 @@ def test_ensure_reference_first_empty_alignment_aborts(tmp_path):
     ref = _write_fasta(tmp_path / "ref.fasta", ">ref\nACGT")
     aln = _write_fasta(tmp_path / "aln.fasta", "")
     out = str(tmp_path / "out.fasta")
-    with pytest.raises(click.Abort):
+    with pytest.raises(typer.Abort):
         ensure_reference_is_first_in_alignment(ref, aln, out, debug=False)
 
 
@@ -106,6 +106,10 @@ def test_resolve_tree_format_specified_nexus():
     assert resolve_tree_format("any.tree", "nexus", False) == "nexus"
 
 
+def test_resolve_tree_format_specified_is_case_insensitive():
+    assert resolve_tree_format("any.tree", "Newick", False) == "newick"
+
+
 def test_resolve_tree_format_infer_nwk():
     assert resolve_tree_format("test.nwk", None, False) == "newick"
 
@@ -119,7 +123,7 @@ def test_resolve_tree_format_infer_nexus():
 
 
 def test_resolve_tree_format_unknown_extension():
-    with pytest.raises(click.Abort):
+    with pytest.raises(typer.Abort):
         resolve_tree_format("test.txt", None, False)
 
 
@@ -162,7 +166,7 @@ def test_run_subprocess_command_failure_called_process_error(mock_subproc_run):
     mock_console = MagicMock(spec=Console)
     with (
         patch.object(barcodeforge.utils, "console", mock_console),
-        pytest.raises(click.Abort),
+        pytest.raises(typer.Abort),
     ):
         run_subprocess_command(
             ["fail_cmd_cpe"],
@@ -183,7 +187,7 @@ def test_run_subprocess_command_file_not_found(mock_subproc_run):
     mock_console = MagicMock(spec=Console)
     with (
         patch.object(barcodeforge.utils, "console", mock_console),
-        pytest.raises(click.Abort),
+        pytest.raises(typer.Abort),
     ):
         run_subprocess_command(
             ["non_existent_cmd"],
@@ -283,7 +287,7 @@ def test_run_subprocess_command_failure_debug(mock_subproc_run):
     mock_console = MagicMock(spec=Console)
     with (
         patch.object(barcodeforge.utils, "console", mock_console),
-        pytest.raises(click.Abort),
+        pytest.raises(typer.Abort),
     ):
         run_subprocess_command(
             cmd_list, debug=True, error_message_prefix="Debug fail error"

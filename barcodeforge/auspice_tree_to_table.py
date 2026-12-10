@@ -6,8 +6,8 @@ from typing import Any
 import Bio.Phylo
 import Bio.Phylo.BaseTree
 import Bio.Phylo.Newick
-import click
 import pandas as pd
+import typer
 from augur.utils import annotate_parents_for_tree
 
 from .utils import print_error, print_success, print_warning
@@ -147,10 +147,10 @@ def process_auspice_json(
             tree_json_data = json.load(fh)
     except FileNotFoundError:
         print_error(f"Tree JSON file not found at '{tree_json_path}'")
-        raise click.Abort()
+        raise typer.Abort()
     except json.JSONDecodeError:
         print_error(f"Could not decode JSON from '{tree_json_path}'")
-        raise click.Abort()
+        raise typer.Abort()
 
     tree = json_to_tree(tree_json_data)
 
@@ -165,7 +165,7 @@ def process_auspice_json(
             print_success(f"Tree successfully written to '{output_tree_path}'")
         except Exception as e:  # noqa: BLE001 - report any write failure as a CLI error
             print_error(f"Error writing Newick tree to '{output_tree_path}': {e}")
-            raise click.Abort()
+            raise typer.Abort()
 
     if output_metadata_path:
         records = []
@@ -259,7 +259,7 @@ def process_auspice_json(
             print_success(f"Metadata successfully written to '{output_metadata_path}'")
         except Exception as e:  # noqa: BLE001 - report any write failure as a CLI error
             print_error(f"Error writing metadata to '{output_metadata_path}': {e}")
-            raise click.Abort()
+            raise typer.Abort()
 
     if not output_tree_path and not output_metadata_path:
         # This case should be handled by the CLI command to require at least one output.
