@@ -1,12 +1,16 @@
 """Source https://gist.github.com/huddlej/5d7bd023d3807c698bd18c706974f2db"""
 
 import json
-import pandas as pd
-import Bio.Phylo
-from augur.utils import annotate_parents_for_tree
-import click
+from typing import Any
 
-from .utils import print_error, print_warning, print_success
+import Bio.Phylo
+import Bio.Phylo.BaseTree
+import Bio.Phylo.Newick
+import click
+import pandas as pd
+from augur.utils import annotate_parents_for_tree
+
+from .utils import print_error, print_success, print_warning
 
 
 def json_to_tree(json_dict, root=True, parent_cumulative_branch_length=None):
@@ -63,7 +67,9 @@ def json_to_tree(json_dict, root=True, parent_cumulative_branch_length=None):
     if root and "meta" in json_dict and "tree" in json_dict:
         json_dict = json_dict["tree"]
 
-    node = Bio.Phylo.Newick.Clade()
+    # Any: every key of the JSON node is copied onto the clade with setattr below,
+    # so its attributes (attr, node_attrs, numdate, ...) aren't known statically.
+    node: Any = Bio.Phylo.Newick.Clade()
 
     # v1 and v2 JSONs use different keys for strain names.
     node.name = json_dict.get("name")
@@ -157,7 +163,7 @@ def process_auspice_json(
                 "newick",
             )
             print_success(f"Tree successfully written to '{output_tree_path}'")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - report any write failure as a CLI error
             print_error(f"Error writing Newick tree to '{output_tree_path}': {e}")
             raise click.Abort()
 
@@ -180,11 +186,9 @@ def process_auspice_json(
                     "The metadata output might be sparse or only contain 'name'. "
                     "Consider using --attributes to specify columns."
                 )
-            attributes_to_export = sorted(list(attrs_set))
+            attributes_to_export = sorted(attrs_set)
 
-        for (
-            node_obj
-        ) in (
+        for node_obj in (
             tree.find_clades()
         ):  # Renamed 'node' to 'node_obj' to avoid conflict with 'node' module
             if node_obj.is_terminal() or include_internal_nodes:
@@ -253,7 +257,7 @@ def process_auspice_json(
                 index=False,
             )
             print_success(f"Metadata successfully written to '{output_metadata_path}'")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - report any write failure as a CLI error
             print_error(f"Error writing metadata to '{output_metadata_path}': {e}")
             raise click.Abort()
 

@@ -1,11 +1,13 @@
 """Plot barcode from CSV file."""
 
-import pandas as pd
-from .utils import print_info, print_debug, print_warning
-import seaborn as sns
-import matplotlib.pyplot as plt
-from matplotlib.colors import ListedColormap
 import math
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import seaborn as sns
+from matplotlib.colors import ListedColormap
+
+from .utils import print_debug, print_info, print_warning
 
 
 def create_barcode_visualization(
@@ -23,7 +25,7 @@ def create_barcode_visualization(
     if df.empty:
         print_warning("No plottable mutations found; skipping barcode plot.")
         return
-    df.pos = df.pos.astype(int)
+    df["pos"] = df["pos"].astype(int)
     wide = (
         df.drop(columns=["Mutation", "z"])
         .pivot(index=["pos", "Reference"], columns="Lineage", values="alt")
@@ -97,7 +99,7 @@ def create_barcode_visualization(
 
         rows, cols = heat.shape
         # grid & lineage colors
-        for i in range(0, cols):
+        for i in range(cols):
             for j in range(1, rows):
                 ax.vlines(
                     x=i + 0.065,

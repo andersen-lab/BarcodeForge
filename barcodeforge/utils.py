@@ -1,9 +1,10 @@
 import os
 import re
 import subprocess
+
 import rich_click as click
-from rich.console import Console
 from Bio import SeqIO
+from rich.console import Console
 
 console = Console()
 

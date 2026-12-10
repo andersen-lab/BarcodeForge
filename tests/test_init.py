@@ -1,6 +1,7 @@
 """Tests for barcodeforge/__init__.py"""
 
 import unittest
+
 from barcodeforge import __version__
 
 

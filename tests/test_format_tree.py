@@ -1,7 +1,9 @@
-import pytest
-from pathlib import Path
-from barcodeforge.format_tree import convert_nexus_to_newick, _remove_quotes_from_file
 import tempfile
+from pathlib import Path
+
+import pytest
+
+from barcodeforge.format_tree import _remove_quotes_from_file, convert_nexus_to_newick
 
 # Sample Nexus content
 SAMPLE_NEXUS_CONTENT = """

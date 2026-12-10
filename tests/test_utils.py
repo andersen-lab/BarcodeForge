@@ -1,18 +1,20 @@
-import pytest
-import click
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, call, patch
+
+import click
+import pytest
+from Bio import SeqIO
 from rich.console import Console
+
 import barcodeforge.utils
 from barcodeforge.utils import (
-    sortFun,
+    STYLES,
+    ensure_reference_is_first_in_alignment,
     resolve_tree_format,
     run_subprocess_command,
-    ensure_reference_is_first_in_alignment,
-    STYLES,
+    sortFun,
 )
-from Bio import SeqIO
 
 
 def _write_fasta(path, content):
@@ -58,9 +60,11 @@ def test_ensure_reference_first_length_mismatch_aborts(tmp_path):
     aln = _write_fasta(tmp_path / "aln.fasta", ">seq1\nACGA\n>seq2\nACGC")
     out = str(tmp_path / "out.fasta")
     mock_console = MagicMock(spec=Console)
-    with patch.object(barcodeforge.utils, "console", mock_console):
-        with pytest.raises(click.Abort):
-            ensure_reference_is_first_in_alignment(ref, aln, out, debug=False)
+    with (
+        patch.object(barcodeforge.utils, "console", mock_console),
+        pytest.raises(click.Abort),
+    ):
+        ensure_reference_is_first_in_alignment(ref, aln, out, debug=False)
     assert not Path(out).exists()
     printed = " ".join(c.args[0] for c in mock_console.print.call_args_list)
     assert "does not match" in printed
@@ -156,13 +160,15 @@ def test_run_subprocess_command_failure_called_process_error(mock_subproc_run):
         returncode=1, cmd=["fail_cmd_cpe"], output="out", stderr="Error output cpe"
     )
     mock_console = MagicMock(spec=Console)
-    with patch.object(barcodeforge.utils, "console", mock_console):
-        with pytest.raises(click.Abort):
-            run_subprocess_command(
-                ["fail_cmd_cpe"],
-                debug=False,
-                error_message_prefix="Test error CPE",
-            )
+    with (
+        patch.object(barcodeforge.utils, "console", mock_console),
+        pytest.raises(click.Abort),
+    ):
+        run_subprocess_command(
+            ["fail_cmd_cpe"],
+            debug=False,
+            error_message_prefix="Test error CPE",
+        )
 
     mock_console.print.assert_called_once_with(
         "[ERROR] Test error CPE fail_cmd_cpe: Command '['fail_cmd_cpe']' returned non-zero exit status 1.",
@@ -175,13 +181,15 @@ def test_run_subprocess_command_failure_called_process_error(mock_subproc_run):
 def test_run_subprocess_command_file_not_found(mock_subproc_run):
     mock_subproc_run.side_effect = FileNotFoundError("Command not found")
     mock_console = MagicMock(spec=Console)
-    with patch.object(barcodeforge.utils, "console", mock_console):
-        with pytest.raises(click.Abort):
-            run_subprocess_command(
-                ["non_existent_cmd"],
-                debug=False,
-                error_message_prefix="FNF error",
-            )
+    with (
+        patch.object(barcodeforge.utils, "console", mock_console),
+        pytest.raises(click.Abort),
+    ):
+        run_subprocess_command(
+            ["non_existent_cmd"],
+            debug=False,
+            error_message_prefix="FNF error",
+        )
 
     mock_console.print.assert_called_once_with(
         "[ERROR] FNF error: non_existent_cmd command not found. Please ensure it is installed and in your PATH.",
@@ -273,11 +281,13 @@ def test_run_subprocess_command_failure_debug(mock_subproc_run):
         stderr="Debug fail stderr",
     )
     mock_console = MagicMock(spec=Console)
-    with patch.object(barcodeforge.utils, "console", mock_console):
-        with pytest.raises(click.Abort):
-            run_subprocess_command(
-                cmd_list, debug=True, error_message_prefix="Debug fail error"
-            )
+    with (
+        patch.object(barcodeforge.utils, "console", mock_console),
+        pytest.raises(click.Abort),
+    ):
+        run_subprocess_command(
+            cmd_list, debug=True, error_message_prefix="Debug fail error"
+        )
 
     expected_calls_in_order = [
         call(

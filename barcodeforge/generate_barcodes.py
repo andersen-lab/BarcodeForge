@@ -4,7 +4,8 @@
 
 import pandas as pd
 import rich_click as click
-from .utils import sortFun, print_error, print_success, print_info
+
+from .utils import print_error, print_info, print_success, sortFun
 
 
 def parse_tree_paths(df: pd.DataFrame) -> pd.DataFrame:

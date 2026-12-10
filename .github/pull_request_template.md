@@ -24,6 +24,6 @@ Closes #
 
 ## Checklist
 
-- [ ] Formatted with `black .`
+- [ ] `ruff format .`, `ruff check .` and `ty check` pass
 - [ ] README updated if the CLI or behaviour changed
 - [ ] If releasing: version bumped in both `pyproject.toml` and `barcodeforge/__init__.py`

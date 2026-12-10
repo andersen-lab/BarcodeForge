@@ -1,9 +1,10 @@
 """Converts a nexus file to a newick file."""
 
+import re
+from pathlib import Path
+
 import dendropy
 from ete4 import Tree
-from pathlib import Path
-import re
 
 
 def _remove_quotes_from_file(file_path: Path | str) -> None:
