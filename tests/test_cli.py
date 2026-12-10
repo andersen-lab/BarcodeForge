@@ -5,6 +5,7 @@ from unittest.mock import ANY, MagicMock, call
 
 import pandas as pd
 import pytest
+import typer.rich_utils
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -22,7 +23,11 @@ def create_dummy_file(path, content=""):
 
 
 @pytest.fixture
-def runner():
+def runner(monkeypatch):
+    # Typer styles its output as if for a terminal when GITHUB_ACTIONS (or FORCE_COLOR)
+    # is set, and the ANSI codes split strings such as "--install-completion". Typer
+    # reads those variables once, at import, so the setting is switched off directly.
+    monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
     # A wide terminal, so Rich doesn't wrap help and error text mid-phrase. At CI's
     # 80 columns, a long temp path split "is a directory" across two lines.
     return CliRunner(env={"COLUMNS": "200"})
