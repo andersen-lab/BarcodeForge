@@ -60,8 +60,6 @@ def convert_to_barcodes(df: pd.DataFrame) -> pd.DataFrame:
         df_barcodes = pd.concat((df_barcodes, cladeSeries), axis=1)
 
     df_barcodes = df_barcodes.T
-    # dropped since no '' column this time.
-    # df_barcodes = df_barcodes.drop(columns='')
     df_barcodes = df_barcodes.fillna(0)
     temp = pd.DataFrame()
     dropList = []
@@ -186,7 +184,7 @@ def identify_chains(df_barcodes: pd.DataFrame) -> list:
     seq_muts = [
         [d, df_barcodes.columns[j], d[0 : len(d) - 1] + df_barcodes.columns[j][-1]]
         for i, d in enumerate(df_barcodes.columns)
-        for j, d2 in enumerate(sites)
+        for j in range(len(sites))
         if (
             (flip_sites[i] == sites[j])
             and (d[-1] + d[1 : len(d) - 1] + d[0]) != df_barcodes.columns[j]

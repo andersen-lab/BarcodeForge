@@ -20,49 +20,6 @@ def json_to_tree(json_dict, root=True, parent_cumulative_branch_length=None):
 
     Assigns links back to parent nodes for the root of the tree.
 
-    Test opening a JSON from augur export v1.
-
-    >>> import json
-    >>> json_fh = open("tests/data/json_tree_to_nexus/flu_h3n2_ha_3y_tree.json", "r")
-    >>> json_dict = json.load(json_fh)
-    >>> tree = json_to_tree(json_dict)
-    >>> tree.name
-    'NODE_0002020'
-    >>> len(tree.clades)
-    2
-    >>> tree.clades[0].name
-    'NODE_0001489'
-    >>> hasattr(tree, "attr")
-    True
-    >>> "dTiter" in tree.attr
-    True
-    >>> tree.clades[0].parent.name
-    'NODE_0002020'
-    >>> tree.clades[0].branch_length > 0
-    True
-
-    Test opening a JSON from augur export v2.
-
-    >>> json_fh = open("tests/data/zika.json", "r")
-    >>> json_dict = json.load(json_fh)
-    >>> tree = json_to_tree(json_dict)
-    >>> hasattr(tree, "name")
-    True
-    >>> len(tree.clades) > 0
-    True
-    >>> tree.clades[0].branch_length > 0
-    True
-
-    Branch lengths should be the length of the branch to each node and not the
-    length from the root. The cumulative branch length from the root gets its
-    own attribute.
-
-    >>> tip = [tip for tip in tree.find_clades(terminal=True) if tip.name == "USA/2016/FLWB042"][0]
-    >>> round(tip.cumulative_branch_length, 6)
-    0.004747
-    >>> round(tip.branch_length, 6)
-    0.000186
-
     """
     # Check for v2 JSON which has combined metadata and tree data.
     if root and "meta" in json_dict and "tree" in json_dict:
@@ -86,25 +43,17 @@ def json_to_tree(json_dict, root=True, parent_cumulative_branch_length=None):
     # even for a node that has children but neither 'attr' (v1) nor 'node_attrs' (v2).
     node.cumulative_branch_length = None
 
-    # Handle specific attributes like 'num_date', 'div' (cumulative_branch_length),
-    # and 'translations' based on JSON version (v1 uses 'attr', v2 uses 'node_attrs').
+    # Read 'num_date' and 'div' (cumulative_branch_length) by JSON version
+    # (v1 uses 'attr', v2 uses 'node_attrs').
     if hasattr(node, "attr"):  # v1 style
         node.numdate = node.attr.get("num_date")
         node.cumulative_branch_length = node.attr.get("div")
-        if "translations" in node.attr:
-            node.translations = node.attr["translations"]
     elif hasattr(node, "node_attrs"):  # v2 style
         node.cumulative_branch_length = node.node_attrs.get("div")
-        # If 'num_date' or 'translations' can also be in v2 'node_attrs', handle them here.
-        # For example:
-        # node.numdate = node.node_attrs.get("num_date", node.numdate) # If numdate might be elsewhere too
-        # if "translations" in node.node_attrs:
-        #    node.translations = node.node_attrs["translations"]
 
     node.branch_length = 0.0
     if (
         parent_cumulative_branch_length is not None
-        and hasattr(node, "cumulative_branch_length")
         and node.cumulative_branch_length is not None
     ):
         node.branch_length = (

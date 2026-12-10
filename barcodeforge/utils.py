@@ -187,15 +187,13 @@ FAILED_OUTPUT_LINES = 20
 def run_subprocess_command(
     cmd: list[str],
     error_message_prefix: str = "Error executing command",
-) -> bool:
+) -> None:
     """
     Runs cmd, logging its output at DEBUG. If it fails without --debug, the error
     shows the last lines of its stderr (or stdout).
     Args:
         cmd (list[str]): Command to run as a list of strings.
         error_message_prefix (str): Prefix for error messages.
-    Returns:
-        bool: True if the command was executed successfully.
     Raises:
         typer.Exit: If the command fails or is not found.
     """
@@ -207,7 +205,6 @@ def run_subprocess_command(
             log.debug(f"{cmd[0]} stdout:\n{process_result.stdout}")
         if process_result.stderr:
             log.debug(f"{cmd[0]} stderr:\n{process_result.stderr}")
-        return True
     except FileNotFoundError:
         log.error(
             f"{error_message_prefix}: {cmd[0]} command not found. Please ensure it is installed and in your PATH."
