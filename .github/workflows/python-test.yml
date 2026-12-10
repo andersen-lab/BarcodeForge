@@ -23,33 +23,31 @@ jobs:
       - name: Check out repository code
         uses: actions/checkout@v7
 
-      - name: Setup for conda
-        uses: conda-incubator/setup-miniconda@v4
-        with:        
-          auto-update-conda: true
-          channels: bioconda,conda-forge
-          channel-priority: true
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
           python-version: ${{ matrix.python-version }}
-          activate-environment: test
-      
+
+      # usher (with matUtils) and faToVcf are only on bioconda. pixi installs them as
+      # global tools and puts them on PATH; BarcodeForge itself is installed with pip.
+      - name: Install usher and faToVcf with pixi
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          run-install: false
+          global-environments: |
+            usher --channel conda-forge --channel bioconda
+            ucsc-fatovcf --channel conda-forge --channel bioconda
+          # No global-cache: a restored cache brings back the environments but not the
+          # executables in ~/.pixi/bin, and pixi then skips re-exposing them. Installing
+          # both tools without the cache takes about 5 seconds.
+
       - name: Install
-        shell: bash -l {0}
-        run: |
-          conda install -n base conda-libmamba-solver
-          conda config --set solver libmamba
-          conda config --add channels bioconda
-          conda config --add channels conda-forge          
-          conda install usher ucsc-fatovcf -y
-          pip install '.[dev-requirements,test-requirements]'
-          
+        run: pip install '.[dev-requirements,test-requirements]'
+
       - name: Test
-        shell: bash -l {0}
-        run: |
-          conda activate test
-          pytest -vvv --tb=short
+        run: pytest -vvv --tb=short
 
       - name: Run barcode generation test
-        shell: bash -l {0}
         run: |
           barcodeforge --debug barcode barcodeforge/assets/reference.fasta barcodeforge/assets/aligned.fasta barcodeforge/assets/tree.nwk barcodeforge/assets/lineages.tsv --matutils-overlap 0.8 --threads 4 --prefix RSVa
           diff -q RSVa-barcode.csv barcodeforge/assets/RSVa-barcode.csv || (echo "Files are not identical!" && exit 1)
