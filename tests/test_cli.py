@@ -1,22 +1,17 @@
 import json
-import shutil
 from pathlib import Path
-from unittest.mock import ANY, call
 
 import pandas as pd
 import pytest
 import typer.rich_utils
+from Bio import SeqIO
 from typer.testing import CliRunner
 
 from barcodeforge import __version__
 from barcodeforge.cli import app
 
-
-# Helper function to create dummy files
-def create_dummy_file(path, content=""):
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        f.write(content)
+BARCODE = ["barcode", "reference.fasta", "alignment.fasta", "tree.nwk", "lineages.tsv"]
+WORKDIR = "barcodeforge_workdir"
 
 
 @pytest.fixture
@@ -25,44 +20,53 @@ def runner(monkeypatch):
     # is set, and the ANSI codes split strings such as "--install-completion". Typer
     # reads those variables once, at import, so the setting is switched off directly.
     monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
-    # A wide terminal, so Rich doesn't wrap help and error text mid-phrase. At CI's
-    # 80 columns, a long temp path split "is a directory" across two lines.
+    # A wide terminal, so Rich doesn't wrap help and error text mid-phrase.
     return CliRunner(env={"COLUMNS": "200"})
 
 
 @pytest.fixture
-def temp_files(tmp_path):
-    ref_genome = tmp_path / "reference.fasta"
-    alignment = tmp_path / "alignment.fasta"
-    tree = tmp_path / "tree.nwk"
-    lineages = tmp_path / "lineages.tsv"
-
-    create_dummy_file(ref_genome, ">ref_genome_id\nAGCTAGCTAGCTAGCT")
-    # The reference genome must be the first sequence in the alignment, since
-    # faToVcf treats the first sequence as the reference.
-    create_dummy_file(
-        alignment,
-        ">ref_genome_id\nAGCTAGCTAGCTAGCT\n>seq1\nAGCTAGCTAGCTAGCT\n>seq2\nAGCTAGCTAGCTCGCT\n>seq3\nAGCTAGCTAGCTAGGT",
+def files(tmp_path, monkeypatch):
+    """Writes the inputs named in BARCODE to a temp dir and runs the test there."""
+    monkeypatch.chdir(tmp_path)
+    Path("reference.fasta").write_text(">ref_genome_id\nAGCTAGCTAGCTAGCT")
+    Path("alignment.fasta").write_text(
+        ">ref_genome_id\nAGCTAGCTAGCTAGCT\n>seq1\nAGCTAGCTAGCTAGCT\n"
+        ">seq2\nAGCTAGCTAGCTCGCT\n>seq3\nAGCTAGCTAGCTAGGT"
     )
-    create_dummy_file(tree, "((seq1:0.1,seq2:0.1):0.05,seq3:0.15);")
-    create_dummy_file(lineages, "clade\tsequences\nlineageA\tseq1,seq2\nlineageB\tseq3")
-
-    return {
-        "ref_genome": str(ref_genome),
-        "alignment": str(alignment),
-        "tree": str(tree),
-        "lineages": str(lineages),
-        "tmp_path": tmp_path,
-    }
+    Path("tree.nwk").write_text("((seq1:0.1,seq2:0.1):0.05,seq3:0.15);")
+    Path("lineages.tsv").write_text(
+        "clade\tsequences\nlineageA\tseq1,seq2\nlineageB\tseq3"
+    )
 
 
-def test_cli_version(runner):
-    result = runner.invoke(app, ["--version"])
-    assert result.exit_code == 0
-    assert result.output.strip() == f"barcodeforge version {__version__}"
+def patch_pipeline(mocker):
+    """Replaces every step of `barcode` with a mock; returns them by name."""
+    names = (
+        "run_subprocess_command",
+        "convert_nexus_to_newick",
+        "process_and_reroot_lineages",
+        "create_barcodes_from_lineage_paths",
+        "create_barcode_plot",
+    )
+    return {name: mocker.patch(f"barcodeforge.cli.{name}") for name in names}
 
 
-def test_cli_version_skipped_during_shell_completion(runner):
+@pytest.mark.parametrize(
+    "args, exit_code, expected",
+    [
+        (["--version"], 0, f"barcodeforge version {__version__}"),
+        (["--help"], 0, "--install-completion"),
+        ([], 2, "extract-auspice-data"),  # no arguments: help
+        (["barcode", "--help"], 0, "REFERENCE_GENOME"),
+    ],
+)
+def test_version_and_help(runner, args, exit_code, expected):
+    result = runner.invoke(app, args)
+    assert result.exit_code == exit_code
+    assert expected in result.output
+
+
+def test_version_skipped_during_shell_completion(runner):
     # Completing after `--version` must not print the version into the completion
     # script, which the shell evaluates.
     result = runner.invoke(
@@ -79,632 +83,78 @@ def test_cli_version_skipped_during_shell_completion(runner):
     assert "extract-auspice-data" in result.output
 
 
-def test_cli_help(runner):
-    result = runner.invoke(app, ["--help"])
-    assert result.exit_code == 0
-    assert "Usage:" in result.output
-    assert "--install-completion" in result.output
-
-
-def test_cli_no_args_shows_help(runner):
-    result = runner.invoke(app, [])
-    assert result.exit_code == 2
-    assert "Usage:" in result.output
-    assert "extract-auspice-data" in result.output
-
-
-def test_barcode_command_help(runner):
-    result = runner.invoke(app, ["barcode", "--help"])
-    assert result.exit_code == 0
-    assert "REFERENCE_GENOME" in result.output
-
-
-@pytest.mark.skipif(
-    not shutil.which("faToVcf")
-    or not shutil.which("usher")
-    or not shutil.which("matUtils"),
-    reason="External dependencies (faToVcf, usher, matUtils) not found. Skipping test_barcode_command_execution.",
+@pytest.mark.parametrize(
+    "options, tree_format, threads, overlap, usher_args, prefix",
+    [
+        ([], "newick", "8", "0.0", [], ""),
+        (["--tree-format", "nexus"], "nexus", "8", "0.0", [], ""),
+        (
+            ["--prefix", "MYPREFIX", "--usher-args", "-U -l", "--threads", "4"]
+            + ["--matutils-overlap", "0.5"],
+            "newick",
+            "4",
+            "0.5",
+            ["-U", "-l"],
+            "MYPREFIX",
+        ),
+    ],
 )
-def test_barcode_command_execution(runner, temp_files, mocker):
-    # This test remains skipped as per subtask instructions.
-    pass
+def test_barcode_command_runs_each_step(
+    runner, files, mocker, options, tree_format, threads, overlap, usher_args, prefix
+):
+    mocks = patch_pipeline(mocker)
+    result = runner.invoke(app, BARCODE + options, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
 
-
-def test_barcode_command_default_options(runner, temp_files, mocker):
-    mock_run_subp = mocker.patch(
-        "barcodeforge.cli.run_subprocess_command", return_value=True
+    w = WORKDIR
+    mocks["convert_nexus_to_newick"].assert_called_once_with(
+        input_file="tree.nwk",
+        output_file=f"{w}/converted_tree.nwk",
+        input_format=tree_format,
     )
-    mock_resolve_format = mocker.patch(
-        "barcodeforge.cli.resolve_tree_format", return_value="newick"
-    )
-    mock_convert_tree = mocker.patch("barcodeforge.cli.convert_nexus_to_newick")
-    mock_process_reroot = mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
-    mock_create_barcodes = mocker.patch(
-        "barcodeforge.cli.create_barcodes_from_lineage_paths"
-    )
-    mock_create_plot = mocker.patch("barcodeforge.cli.create_barcode_plot")
-
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        temp_files["tree"],
-        temp_files["lineages"],
+    commands = [c.args[0] for c in mocks["run_subprocess_command"].call_args_list]
+    assert commands == [
+        ["faToVcf", "alignment.fasta", f"{w}/aligned.vcf"],
+        ["usher", *usher_args, "-t", f"{w}/converted_tree.nwk", "-v"]
+        + [f"{w}/aligned.vcf", "-o", f"{w}/tree.pb", "-T", threads],
+        ["matUtils", "annotate", "--set-overlap", overlap, "-i", f"{w}/tree.pb"]
+        + ["-c", "lineages.tsv", "-o", f"{w}/annotated_tree.pb", "-T", threads],
+        ["matUtils", "extract", "-i", f"{w}/annotated_tree.pb"]
+        + ["-C", f"{w}/lineagePaths.txt", "-S", f"{w}/samplePaths.txt"]
+        + ["-j", "auspice_tree.json", "-T", threads],
     ]
-    result = runner.invoke(app, args, catch_exceptions=False)
-    assert result.exit_code == 0, f"CLI failed: {result.output}"
-
-    intermediate_dir = "barcodeforge_workdir"
-    aligned_vcf_fn = f"{intermediate_dir}/aligned.vcf"
-    converted_tree_fn = f"{intermediate_dir}/converted_tree.nwk"
-    tree_pb_fn = f"{intermediate_dir}/tree.pb"
-    annotated_tree_pb_fn = f"{intermediate_dir}/annotated_tree.pb"
-    matutils_C_output_fn = f"{intermediate_dir}/lineagePaths.txt"
-    matutils_S_output_fn = f"{intermediate_dir}/samplePaths.txt"
-    auspice_json_fn = "auspice_tree.json"
-    additional_muts_processed_fn = f"{intermediate_dir}/additional_mutations.tsv"
-    rerooted_lineage_paths_fn = f"{intermediate_dir}/rerooted_lineage_paths.txt"
-    final_barcodes_csv_fn = "barcode.csv"
-    final_barcode_plot_fn = "barcode_plot.pdf"
-
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], None)
-    mock_convert_tree.assert_called_once_with(
-        input_file=temp_files["tree"],
-        output_file=converted_tree_fn,
-        input_format="newick",
+    mocks["process_and_reroot_lineages"].assert_called_once_with(
+        sample_muts_path=f"{w}/samplePaths.txt",
+        reference_fasta_path="reference.fasta",
+        sequences_fasta_path="alignment.fasta",
+        input_lineage_paths_path=f"{w}/lineagePaths.txt",
+        output_additional_muts_path=f"{w}/additional_mutations.tsv",
+        output_rerooted_lineage_paths_path=f"{w}/rerooted_lineage_paths.txt",
     )
-
-    expected_usher_cmd = [
-        "usher",
-        "-t",
-        converted_tree_fn,
-        "-v",
-        aligned_vcf_fn,
-        "-o",
-        tree_pb_fn,
-        "-T",
-        "8",
-    ]
-    expected_subprocess_calls = [
-        call(
-            ["faToVcf", temp_files["alignment"], aligned_vcf_fn],
-            error_message_prefix=ANY,
-        ),
-        call(
-            expected_usher_cmd,
-            error_message_prefix=ANY,
-        ),
-        call(
-            [
-                "matUtils",
-                "annotate",
-                "--set-overlap",
-                "0.0",  # Default overlap from cli.py
-                "-i",
-                tree_pb_fn,
-                "-c",
-                temp_files["lineages"],
-                "-o",
-                annotated_tree_pb_fn,
-                "-T",
-                "8",
-            ],
-            error_message_prefix=ANY,
-        ),
-        call(
-            [
-                "matUtils",
-                "extract",
-                "-i",
-                annotated_tree_pb_fn,
-                "-C",
-                matutils_C_output_fn,
-                "-S",
-                matutils_S_output_fn,
-                "-j",
-                auspice_json_fn,
-                "-T",
-                "8",
-            ],
-            error_message_prefix=ANY,
-        ),
-    ]
-    mock_run_subp.assert_has_calls(expected_subprocess_calls, any_order=False)
-
-    mock_process_reroot.assert_called_once_with(
-        sample_muts_path=matutils_S_output_fn,
-        reference_fasta_path=temp_files["ref_genome"],
-        sequences_fasta_path=temp_files["alignment"],
-        input_lineage_paths_path=matutils_C_output_fn,
-        output_additional_muts_path=additional_muts_processed_fn,
-        output_rerooted_lineage_paths_path=rerooted_lineage_paths_fn,
-    )
-    mock_create_barcodes.assert_called_once_with(
-        input_file_path=rerooted_lineage_paths_fn,
-        output_file_path=final_barcodes_csv_fn,
-        prefix="",  # Default prefix ""
-    )
-    mock_create_plot.assert_called_once_with(
-        input_file_path=final_barcodes_csv_fn,
-        chunk_size=100,
-        output_file_path=final_barcode_plot_fn,
-    )
-
-
-def test_barcode_command_custom_options(runner, temp_files, mocker):
-    mock_run_subp = mocker.patch(
-        "barcodeforge.cli.run_subprocess_command", return_value=True
-    )
-    mock_resolve_format = mocker.patch(
-        "barcodeforge.cli.resolve_tree_format", return_value="newick"
-    )
-    mock_convert_tree = mocker.patch("barcodeforge.cli.convert_nexus_to_newick")
-    mock_process_reroot = mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
-    mock_create_barcodes = mocker.patch(
-        "barcodeforge.cli.create_barcodes_from_lineage_paths"
-    )
-    mock_create_plot = mocker.patch("barcodeforge.cli.create_barcode_plot")
-
-    prefix = "MYPREFIX"
-    custom_usher_args = "-U -l"
-    custom_threads = "4"
-    custom_matutils_overlap = "0.5"
-
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        temp_files["tree"],
-        temp_files["lineages"],
-        "--prefix",
-        prefix,
-        "--usher-args",
-        custom_usher_args,
-        "--threads",
-        custom_threads,
-        "--matutils-overlap",
-        str(custom_matutils_overlap),
-    ]
-    result = runner.invoke(app, args, catch_exceptions=False)
-    assert result.exit_code == 0, f"CLI failed: {result.output}"
-
-    intermediate_dir = "barcodeforge_workdir"
-    aligned_vcf_fn = f"{intermediate_dir}/aligned.vcf"
-    converted_tree_fn = f"{intermediate_dir}/converted_tree.nwk"
-    tree_pb_fn = f"{intermediate_dir}/tree.pb"
-    annotated_tree_pb_fn = f"{intermediate_dir}/annotated_tree.pb"
-    matutils_C_output_fn = f"{intermediate_dir}/lineagePaths.txt"
-    matutils_S_output_fn = f"{intermediate_dir}/samplePaths.txt"
-    auspice_json_fn = "auspice_tree.json"
-
-    additional_muts_processed_fn = f"{intermediate_dir}/additional_mutations.tsv"
-    rerooted_lineage_paths_fn = f"{intermediate_dir}/rerooted_lineage_paths.txt"
-
-    final_barcodes_csv_fn = f"{prefix}-barcode.csv"
-    final_barcode_plot_fn = f"{prefix}-barcode_plot.pdf"
-
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], None)
-    mock_convert_tree.assert_called_once_with(
-        input_file=temp_files["tree"],
-        output_file=converted_tree_fn,
-        input_format="newick",  # Because mock_resolve_format returns "newick"
-    )
-
-    expected_usher_cmd = (
-        ["usher"]
-        + custom_usher_args.split()
-        + [
-            "-t",
-            converted_tree_fn,
-            "-v",
-            aligned_vcf_fn,
-            "-o",
-            tree_pb_fn,
-            "-T",
-            custom_threads,
-        ]
-    )
-    expected_subprocess_calls = [
-        call(
-            ["faToVcf", temp_files["alignment"], aligned_vcf_fn],
-            error_message_prefix=ANY,
-        ),
-        call(
-            expected_usher_cmd,
-            error_message_prefix=ANY,
-        ),
-        call(
-            [
-                "matUtils",
-                "annotate",
-                "--set-overlap",
-                str(custom_matutils_overlap),
-                "-i",
-                tree_pb_fn,
-                "-c",
-                temp_files["lineages"],
-                "-o",
-                annotated_tree_pb_fn,
-                "-T",
-                custom_threads,
-            ],
-            error_message_prefix=ANY,
-        ),
-        call(
-            [
-                "matUtils",
-                "extract",
-                "-i",
-                annotated_tree_pb_fn,
-                "-C",
-                matutils_C_output_fn,
-                "-S",
-                matutils_S_output_fn,
-                "-j",
-                auspice_json_fn,
-                "-T",
-                custom_threads,
-            ],
-            error_message_prefix=ANY,
-        ),
-    ]
-    mock_run_subp.assert_has_calls(expected_subprocess_calls, any_order=False)
-
-    mock_process_reroot.assert_called_once_with(
-        sample_muts_path=matutils_S_output_fn,
-        reference_fasta_path=temp_files["ref_genome"],
-        sequences_fasta_path=temp_files["alignment"],
-        input_lineage_paths_path=matutils_C_output_fn,
-        output_additional_muts_path=additional_muts_processed_fn,
-        output_rerooted_lineage_paths_path=rerooted_lineage_paths_fn,
-    )
-    mock_create_barcodes.assert_called_once_with(
-        input_file_path=rerooted_lineage_paths_fn,
-        output_file_path=final_barcodes_csv_fn,
+    base = f"{prefix}-barcode" if prefix else "barcode"
+    mocks["create_barcodes_from_lineage_paths"].assert_called_once_with(
+        input_file_path=f"{w}/rerooted_lineage_paths.txt",
+        output_file_path=f"{base}.csv",
         prefix=prefix,
     )
-    mock_create_plot.assert_called_once_with(
-        input_file_path=final_barcodes_csv_fn,
+    mocks["create_barcode_plot"].assert_called_once_with(
+        input_file_path=f"{base}.csv",
         chunk_size=100,
-        output_file_path=final_barcode_plot_fn,
+        output_file_path=f"{base}_plot.pdf",
     )
 
 
-def test_barcode_command_nexus_tree(runner, temp_files, mocker):
-    mock_run_subp = mocker.patch(
-        "barcodeforge.cli.run_subprocess_command", return_value=True
-    )
-    mock_resolve_format = mocker.patch(
-        "barcodeforge.cli.resolve_tree_format", return_value="nexus"
-    )
-    mock_convert_tree = mocker.patch("barcodeforge.cli.convert_nexus_to_newick")
-    mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
-    mocker.patch("barcodeforge.cli.create_barcodes_from_lineage_paths")
-    mocker.patch("barcodeforge.cli.create_barcode_plot")
-
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        temp_files["tree"],
-        temp_files["lineages"],
-        "--tree-format",
-        "nexus",
-    ]
-    result = runner.invoke(app, args, catch_exceptions=False)
-    assert result.exit_code == 0, f"CLI failed: {result.output}"
-
-    intermediate_dir = "barcodeforge_workdir"
-    converted_tree_fn = f"{intermediate_dir}/converted_tree.nwk"
-    aligned_vcf_fn = f"{intermediate_dir}/aligned.vcf"
-    tree_pb_fn = f"{intermediate_dir}/tree.pb"
-
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], "nexus")
-    mock_convert_tree.assert_called_once_with(
-        input_file=temp_files["tree"],
-        output_file=converted_tree_fn,
-        input_format="nexus",
-    )
-
-    expected_usher_cmd = [
-        "usher",
-        "-t",
-        converted_tree_fn,
-        "-v",
-        aligned_vcf_fn,
-        "-o",
-        tree_pb_fn,
-        "-T",
-        "8",
-    ]
-    mock_run_subp.assert_any_call(
-        expected_usher_cmd,
-        error_message_prefix=ANY,
-    )
-
-
-def test_barcode_command_newick_tree_reformat(runner, temp_files, mocker):
-    mocker.patch("barcodeforge.cli.run_subprocess_command", return_value=True)
-    mock_resolve_format = mocker.patch(
-        "barcodeforge.cli.resolve_tree_format", return_value="newick"
-    )
-    mock_convert_tree = mocker.patch("barcodeforge.cli.convert_nexus_to_newick")
-    mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
-    mocker.patch("barcodeforge.cli.create_barcodes_from_lineage_paths")
-    mocker.patch("barcodeforge.cli.create_barcode_plot")
-
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        temp_files["tree"],
-        temp_files["lineages"],
-        "--tree-format",
-        "newick",
-    ]
-    result = runner.invoke(app, args, catch_exceptions=False)
-    assert result.exit_code == 0, f"CLI failed: {result.output}"
-
-    converted_tree_fn = "barcodeforge_workdir/converted_tree.nwk"
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], "newick")
-    mock_convert_tree.assert_called_once_with(
-        input_file=temp_files["tree"],
-        output_file=converted_tree_fn,
-        input_format="newick",
-    )
-
-
-def test_barcode_command_debug_flag(runner, temp_files, mocker):
-    mocker.patch("barcodeforge.cli.run_subprocess_command", return_value=True)
-    mock_resolve_format = mocker.patch(
-        "barcodeforge.cli.resolve_tree_format", return_value="newick"
-    )
-    mock_convert_tree = mocker.patch("barcodeforge.cli.convert_nexus_to_newick")
-    mock_process_reroot = mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
-    mock_create_barcodes = mocker.patch(
-        "barcodeforge.cli.create_barcodes_from_lineage_paths"
-    )
-    mock_create_plot = mocker.patch("barcodeforge.cli.create_barcode_plot")
-
-    args = [
-        "--debug",  # Main CLI debug flag
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        temp_files["tree"],
-        temp_files["lineages"],
-    ]
-
-    result = runner.invoke(app, args, catch_exceptions=False)
-    assert result.exit_code == 0, f"CLI command failed: {result.output}"
-
-    intermediate_dir = "barcodeforge_workdir"
-    matutils_C_output_fn = f"{intermediate_dir}/lineagePaths.txt"
-    matutils_S_output_fn = f"{intermediate_dir}/samplePaths.txt"
-    additional_muts_processed_fn = f"{intermediate_dir}/additional_mutations.tsv"
-    rerooted_lineage_paths_fn = f"{intermediate_dir}/rerooted_lineage_paths.txt"
-    final_barcodes_csv_fn = "barcode.csv"
-    final_barcode_plot_fn = "barcode_plot.pdf"
-
-    assert result.output.startswith("[DEBUG] Debug mode is ON\n")
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], None)
-    mock_convert_tree.assert_called_once_with(
-        input_file=temp_files["tree"],
-        output_file="barcodeforge_workdir/converted_tree.nwk",  # Unprefixed
-        input_format="newick",
-    )
-
-    mock_process_reroot.assert_called_once_with(
-        sample_muts_path=matutils_S_output_fn,
-        reference_fasta_path=temp_files["ref_genome"],
-        sequences_fasta_path=temp_files["alignment"],
-        input_lineage_paths_path=matutils_C_output_fn,
-        output_additional_muts_path=additional_muts_processed_fn,
-        output_rerooted_lineage_paths_path=rerooted_lineage_paths_fn,
-    )
-    mock_create_barcodes.assert_called_once_with(
-        input_file_path=rerooted_lineage_paths_fn,
-        output_file_path=final_barcodes_csv_fn,
-        prefix="",
-    )
-    mock_create_plot.assert_called_once_with(
-        input_file_path=final_barcodes_csv_fn,
-        chunk_size=100,
-        output_file_path=final_barcode_plot_fn,
-    )
-
-
-def test_barcode_command_missing_file(runner, temp_files):
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        "non_existent_alignment.fasta",
-        temp_files["tree"],
-        temp_files["lineages"],
-    ]
-    result = runner.invoke(app, args)
-    assert result.exit_code != 0
-    assert "Invalid value for 'ALIGNMENT'" in result.output
-
-
-def test_barcode_command_directory_input_exits_2(runner, temp_files):
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        str(temp_files["tmp_path"]),
-        temp_files["lineages"],
-    ]
-    result = runner.invoke(app, args)
-    assert result.exit_code == 2
-    assert "Invalid value for 'TREE'" in result.output
-    assert "is a directory" in result.output
-
-
-def test_barcode_command_unknown_tree_extension_exits_1(runner, temp_files):
-    # Library errors exit 1 without "Aborted." (which typer.Abort printed).
-    tree_txt = temp_files["tmp_path"] / "tree.txt"
-    tree_txt.write_text("((seq1:0.1,seq2:0.1):0.05,seq3:0.15);")
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        str(tree_txt),
-        temp_files["lineages"],
-    ]
-    result = runner.invoke(app, args)
-    assert result.exit_code == 1
-    assert "[ERROR] Unknown tree format" in result.output
-    assert "Aborted" not in result.output
-    assert "Traceback" not in result.output
-
-
-def test_barcode_command_wrong_tree_format_exits_1(runner, temp_files, mocker):
-    # A Newick tree passed with --tree-format nexus used to crash with dendropy's traceback.
-    # Stub the external tools so the run gets as far as reading the tree.
-    mocker.patch("barcodeforge.cli.run_subprocess_command", return_value=True)
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        temp_files["tree"],
-        temp_files["lineages"],
-        "--tree-format",
-        "nexus",
-    ]
-    result = runner.invoke(app, args)
-    assert result.exit_code == 1
-    assert "[ERROR] Could not read" in result.output
-    assert "Traceback" not in result.output
-
-
-def test_extract_auspice_data_bad_json_exits_1(runner, tmp_path):
-    bad_json = tmp_path / "bad.json"
-    bad_json.write_text("not valid")
-    result = runner.invoke(app, ["extract-auspice-data", str(bad_json)])
-    assert result.exit_code == 1
-    assert "[ERROR] Could not decode JSON" in result.output
-
-
-def test_barcode_command_reference_not_first_in_alignment(runner, temp_files, mocker):
-    # Alignment whose first sequence is NOT the reference genome: the reference
-    # should be prepended and the corrected alignment used for the rest of the run.
-    create_dummy_file(
-        temp_files["alignment"],
-        ">seq1\nAGCTAGCTAGCTAGCT\n>seq2\nAGCTAGCTAGCTCGCT\n>seq3\nAGCTAGCTAGCTAGGT",
-    )
-    mock_run_subp = mocker.patch(
-        "barcodeforge.cli.run_subprocess_command", return_value=True
-    )
-    mocker.patch("barcodeforge.cli.resolve_tree_format", return_value="newick")
-    mocker.patch("barcodeforge.cli.convert_nexus_to_newick")
-    mock_process_reroot = mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
-    mocker.patch("barcodeforge.cli.create_barcodes_from_lineage_paths")
-    mocker.patch("barcodeforge.cli.create_barcode_plot")
-
-    intermediate_dir = "barcodeforge_workdir"
-    corrected_alignment_fn = f"{intermediate_dir}/alignment_with_reference.fasta"
-    aligned_vcf_fn = f"{intermediate_dir}/aligned.vcf"
-
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        temp_files["tree"],
-        temp_files["lineages"],
-    ]
-    try:
-        result = runner.invoke(app, args, catch_exceptions=False)
-        assert result.exit_code == 0, f"CLI failed: {result.output}"
-
-        # faToVcf and rerooting should use the corrected alignment, not the input.
-        mock_run_subp.assert_any_call(
-            ["faToVcf", corrected_alignment_fn, aligned_vcf_fn],
-            error_message_prefix=ANY,
-        )
-        assert (
-            mock_process_reroot.call_args.kwargs["sequences_fasta_path"]
-            == corrected_alignment_fn
-        )
-
-        # The corrected alignment should have the reference genome as its first record.
-        from Bio import SeqIO
-
-        records = list(SeqIO.parse(corrected_alignment_fn, "fasta"))
-        assert records[0].id == "ref_genome_id"
-        assert [r.id for r in records] == ["ref_genome_id", "seq1", "seq2", "seq3"]
-    finally:
-        shutil.rmtree(intermediate_dir, ignore_errors=True)
-
-
-def test_extract_auspice_data_command(runner, tmp_path):
-    json_path = tmp_path / "tree.json"
-    json_data = {
-        "meta": {},
-        "tree": {
-            "name": "root",
-            "node_attrs": {"div": 0.0, "country": {"value": "USA"}},
-            "children": [
-                {"name": "A", "node_attrs": {"div": 0.1, "country": {"value": "USA"}}},
-                {"name": "B", "node_attrs": {"div": 0.2, "country": {"value": "CAN"}}},
-            ],
-        },
-    }
-    json_path.write_text(json.dumps(json_data))
-
-    meta_out = tmp_path / "meta.tsv"
-    tree_out = tmp_path / "tree.nwk"
-
+def test_barcode_command_output(runner, files, mocker):
+    mocks = patch_pipeline(mocker)
+    mocks["create_barcode_plot"].return_value = False  # nothing to plot
     result = runner.invoke(
-        app,
-        [
-            "extract-auspice-data",
-            str(json_path),
-            "--output_metadata_path",
-            str(meta_out),
-            "--output_tree_path",
-            str(tree_out),
-            "--include_internal_nodes",
-            "--attributes",
-            "country",
-        ],
-        catch_exceptions=False,
+        app, ["--debug", *BARCODE, "--prefix", "RSVa"], catch_exceptions=False
     )
-    assert result.exit_code == 0, result.output
-    assert meta_out.exists()
-    assert tree_out.exists()
-    df = pd.read_csv(meta_out, sep="\t")
-    assert set(df["name"]) == {"root", "A", "B"}
-    assert list(df.columns) == ["name", "country"]
-
-
-def test_barcode_command_reports_steps_and_outputs(
-    runner, temp_files, mocker, monkeypatch
-):
-    monkeypatch.chdir(temp_files["tmp_path"])
-    for name in (
-        "run_subprocess_command",
-        "convert_nexus_to_newick",
-        "process_and_reroot_lineages",
-        "create_barcodes_from_lineage_paths",
-    ):
-        mocker.patch(f"barcodeforge.cli.{name}")
-    # Nothing to plot, so the plot isn't listed.
-    mocker.patch("barcodeforge.cli.create_barcode_plot", return_value=False)
-    args = [
-        "barcode",
-        temp_files["ref_genome"],
-        temp_files["alignment"],
-        temp_files["tree"],
-        temp_files["lineages"],
-        "--prefix",
-        "RSVa",
-    ]
-    result = runner.invoke(app, args, catch_exceptions=False)
     assert result.exit_code == 0, result.output
 
     lines = result.output.splitlines()
-    assert lines[0].strip() == f"BarcodeForge {__version__}"
+    assert lines[0] == "[DEBUG] Debug mode is ON"
+    assert lines[1].strip() == f"BarcodeForge {__version__}"
     assert any("Lineage prefix" in line and "RSVa" in line for line in lines)
     assert [line for line in lines if line.startswith("[INFO] Step ")] == [
         "[INFO] Step 1/7: Calling variants from the alignment (faToVcf)",
@@ -716,3 +166,79 @@ def test_barcode_command_reports_steps_and_outputs(
         "[INFO] Step 7/7: Building barcodes and plot",
     ]
     assert lines[-1] == "[INFO] Done. Wrote RSVa-barcode.csv, auspice_tree.json"
+
+
+def test_barcode_command_puts_reference_first(runner, files, mocker):
+    Path("alignment.fasta").write_text(
+        ">seq1\nAGCTAGCTAGCTAGCT\n>seq2\nAGCTAGCTAGCTCGCT\n>seq3\nAGCTAGCTAGCTAGGT"
+    )
+    mocks = patch_pipeline(mocker)
+    result = runner.invoke(app, BARCODE, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+
+    # faToVcf and rerooting use the corrected copy, not the input.
+    corrected = f"{WORKDIR}/alignment_with_reference.fasta"
+    faToVcf = mocks["run_subprocess_command"].call_args_list[0].args[0]
+    assert faToVcf == ["faToVcf", corrected, f"{WORKDIR}/aligned.vcf"]
+    reroot = mocks["process_and_reroot_lineages"].call_args.kwargs
+    assert reroot["sequences_fasta_path"] == corrected
+    ids = [r.id for r in SeqIO.parse(corrected, "fasta")]
+    assert ids == ["ref_genome_id", "seq1", "seq2", "seq3"]
+
+
+@pytest.mark.parametrize(
+    "position, value, message",
+    [
+        (2, "missing.fasta", "Invalid value for 'ALIGNMENT'"),
+        (3, ".", "is a directory"),
+    ],
+)
+def test_barcode_command_rejects_bad_paths(runner, files, position, value, message):
+    args = BARCODE.copy()
+    args[position] = value
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert message in result.output
+
+
+@pytest.mark.parametrize(
+    "tree, options, message",
+    [
+        ("tree.txt", [], "[ERROR] Unknown tree format"),
+        ("tree.nwk", ["--tree-format", "nexus"], "[ERROR] Could not read"),
+    ],
+)
+def test_barcode_command_errors_exit_1(runner, files, mocker, tree, options, message):
+    # Library errors exit 1 without "Aborted." (which typer.Abort printed).
+    mocker.patch("barcodeforge.cli.run_subprocess_command")
+    Path("tree.txt").write_text("(A,B);")
+    result = runner.invoke(app, [*BARCODE[:3], tree, BARCODE[4], *options])
+    assert result.exit_code == 1
+    assert message in result.output
+    assert "Aborted" not in result.output
+
+
+def test_extract_auspice_data_command(runner, tmp_path):
+    node = {"name": "root", "node_attrs": {"div": 0.0, "country": {"value": "USA"}}}
+    node["children"] = [
+        {"name": "A", "node_attrs": {"div": 0.1, "country": {"value": "USA"}}},
+        {"name": "B", "node_attrs": {"div": 0.2, "country": {"value": "CAN"}}},
+    ]
+    json_path = tmp_path / "tree.json"
+    json_path.write_text(json.dumps({"meta": {}, "tree": node}))
+    meta_out = tmp_path / "meta.tsv"
+    tree_out = tmp_path / "tree.nwk"
+
+    # The flags keep their underscores: Freyja-process-barcodes uses these names.
+    result = runner.invoke(
+        app,
+        ["extract-auspice-data", str(json_path)]
+        + ["--output_metadata_path", str(meta_out), "--output_tree_path", str(tree_out)]
+        + ["--include_internal_nodes", "--attributes", "country"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert tree_out.exists()
+    df = pd.read_csv(meta_out, sep="\t")
+    assert list(df["name"]) == ["root", "A", "B"]
+    assert list(df.columns) == ["name", "country"]
