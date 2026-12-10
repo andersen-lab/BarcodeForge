@@ -1,3 +1,4 @@
+import logging
 import os
 import shlex
 from pathlib import Path
@@ -14,12 +15,14 @@ from .ref_muts import process_and_reroot_lineages
 from .utils import (
     TreeFormat,
     ensure_reference_is_first_in_alignment,
-    print_debug,
-    print_info,
-    print_success,
     resolve_tree_format,
     run_subprocess_command,
+    setup_logging,
 )
+
+# Named explicitly: under `python -m barcodeforge.cli`, __name__ is "__main__",
+# which is outside the "barcodeforge" logger that setup_logging configures.
+log = logging.getLogger("barcodeforge.cli")
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -51,9 +54,9 @@ def _global_options(
     ] = False,
 ):
     """BarcodeForge CLI"""
-    ctx.obj = {"DEBUG": debug}
-    if debug:
-        print_debug("Debug mode is ON")
+    # Undone when the command finishes (Click closes ctx after the subcommand).
+    ctx.with_resource(setup_logging(debug))
+    log.debug("Debug mode is ON")
 
 
 # Options that most runs don't need are listed under this heading in --help.
@@ -73,7 +76,6 @@ ADVANCED_OPTIONS = "Advanced options"
     )
 )
 def barcode(
-    ctx: typer.Context,
     reference_genome: Annotated[
         Path,
         typer.Argument(
@@ -177,20 +179,19 @@ def barcode(
     ] = 100,
 ):
     """Process barcode data, including VCF generation, tree formatting, USHER placement, matUtils annotation, and matUtils extraction."""
-    is_debug = ctx.obj.get("DEBUG", False) if ctx.obj else False
     # The pipeline below works with string paths.
     reference_genome_path = str(reference_genome)
     alignment_path = str(alignment)
     tree_path = str(tree)
     lineages_path = str(lineages)
 
-    print_info(f"Reference Genome:\t{reference_genome_path}", bold=True)
-    print_info(f"Alignment:\t\t{alignment_path}", bold=True)
-    print_info(f"Tree:\t\t\t{tree_path}", bold=True)
-    print_info(f"Lineages:\t\t{lineages_path}", bold=True)
+    log.info(f"Reference Genome:\t{reference_genome_path}")
+    log.info(f"Alignment:\t\t{alignment_path}")
+    log.info(f"Tree:\t\t\t{tree_path}")
+    log.info(f"Lineages:\t\t{lineages_path}")
 
     # Use utility function to resolve tree format
-    resolved_tree_format = resolve_tree_format(tree_path, tree_format, is_debug)
+    resolved_tree_format = resolve_tree_format(tree_path, tree_format)
 
     # Directory for intermediate files
     intermediate_dir = "barcodeforge_workdir"
@@ -203,7 +204,6 @@ def barcode(
         reference_genome_path,
         alignment_path,
         os.path.join(intermediate_dir, "alignment_with_reference.fasta"),
-        is_debug,
     )
 
     # Run faToVcf command using utility function
@@ -211,7 +211,6 @@ def barcode(
     fatovcf_cmd = ["faToVcf", alignment_path, fatovcf_output_vcf]
     run_subprocess_command(
         fatovcf_cmd,
-        is_debug,
         success_message=f"Successfully created VCF file: {fatovcf_output_vcf}",
         error_message_prefix="Error running faToVcf",
     )
@@ -221,28 +220,26 @@ def barcode(
 
     match resolved_tree_format:
         case TreeFormat.NEXUS:
-            if is_debug:
-                print_info(
-                    f"Converting Nexus tree ({tree_path}) to Newick format at {output_converted_tree_path}..."
-                )
+            log.debug(
+                f"Converting Nexus tree ({tree_path}) to Newick format at {output_converted_tree_path}..."
+            )
             convert_nexus_to_newick(
                 input_file=tree_path,
                 output_file=output_converted_tree_path,
                 input_format=TreeFormat.NEXUS,
             )
-            print_success(f"Converted tree saved to {output_converted_tree_path}")
+            log.info(f"Converted tree saved to {output_converted_tree_path}")
         case TreeFormat.NEWICK:
-            if is_debug:
-                print_info(
-                    f"Processing Newick tree ({tree_path}) to {output_converted_tree_path}..."
-                )
+            log.debug(
+                f"Processing Newick tree ({tree_path}) to {output_converted_tree_path}..."
+            )
             convert_nexus_to_newick(
                 input_file=tree_path,
                 output_file=output_converted_tree_path,
                 input_format=TreeFormat.NEWICK,
             )
-            print_success(
-                f"Processed tree saved to {output_converted_tree_path} (if conversion/reformatting occurred)"
+            log.info(
+                f"Processed tree saved to {output_converted_tree_path} (if conversion/reformatting occurred)",
             )
         case _:
             # ty reports an error here if a TreeFormat member has no case above.
@@ -267,7 +264,6 @@ def barcode(
 
     run_subprocess_command(
         usher_cmd,
-        is_debug,
         success_message=f"Successfully ran USHER. Output protobuf: {usher_output_pb}",
         error_message_prefix="Error running USHER",
     )
@@ -295,7 +291,6 @@ def barcode(
 
     run_subprocess_command(
         matutils_annotate_cmd,
-        is_debug,
         success_message="Successfully ran matUtils annotate. Output: annotated_tree.pb",
         error_message_prefix="Error running matUtils annotate",
     )
@@ -322,13 +317,11 @@ def barcode(
 
     run_subprocess_command(
         matutils_extract_cmd,
-        is_debug,
         success_message="Successfully ran matUtils extract. Outputs: lineagePaths.txt, samplePaths.txt, auspice_tree.json",
         error_message_prefix="Error running matUtils extract",
     )
 
     process_and_reroot_lineages(
-        debug=is_debug,
         sample_muts_path=os.path.join(intermediate_dir, "samplePaths.txt"),
         reference_fasta_path=reference_genome_path,
         sequences_fasta_path=alignment_path,
@@ -344,30 +337,28 @@ def barcode(
     # Determine base name for output files
     clean_prefix = prefix.strip()
     if clean_prefix:
-        print_info(f"Using prefix '{clean_prefix}' for lineage names in barcodes...")
+        log.info(f"Using prefix '{clean_prefix}' for lineage names in barcodes...")
         base_name = f"{clean_prefix}-barcode"
     else:
-        print_info("No prefix provided for lineage names in barcodes.")
+        log.info("No prefix provided for lineage names in barcodes.")
         base_name = "barcode"
 
     csv_path = f"{base_name}.csv"
     plot_output_path = f"{base_name}_plot.pdf"
 
     create_barcodes_from_lineage_paths(
-        debug=is_debug,
         input_file_path=os.path.join(intermediate_dir, "rerooted_lineage_paths.txt"),
         output_file_path=csv_path,
         prefix=clean_prefix,
     )
     create_barcode_plot(
-        debug=is_debug,
         input_file_path=csv_path,
         chunk_size=plot_chunk_size,
         output_file_path=plot_output_path,
     )
 
-    print_success(
-        f"Generated barcodes are saved to '{csv_path}' and plot saved to '{plot_output_path}'"
+    log.info(
+        f"Generated barcodes are saved to '{csv_path}' and plot saved to '{plot_output_path}'",
     )
 
 
@@ -432,7 +423,7 @@ def extract_auspice_data(
     Inspired by Dr. John Huddleston's Gist on processing Auspice JSON files.
     Source: https://gist.github.com/huddlej/5d7bd023d3807c698bd18c706974f2db
     """
-    print_info(f"Processing Auspice JSON file:\t{auspice_json_path}", bold=True)
+    log.info(f"Processing Auspice JSON file:\t{auspice_json_path}")
     process_auspice_json(
         tree_json_path=str(auspice_json_path),
         output_metadata_path=output_metadata_path,

@@ -1,5 +1,6 @@
 """Converts a nexus file to a newick file."""
 
+import logging
 import re
 from pathlib import Path
 
@@ -8,7 +9,7 @@ import typer
 from dendropy.utility.error import DataParseError
 from ete4 import Tree
 
-from .utils import print_error
+log = logging.getLogger(__name__)
 
 
 def _remove_quotes_from_file(file_path: Path | str) -> None:
@@ -86,7 +87,7 @@ def convert_nexus_to_newick(
     # trees raises ValueError ("No trees in data source"), and an empty Nexus file
     # raises AttributeError.
     except (DataParseError, ValueError, AttributeError) as e:
-        print_error(
+        log.error(
             f"Could not read '{input_file_str}' as a {input_format} tree. "
             f"Check the file or --tree-format. Details: {e}"
         )

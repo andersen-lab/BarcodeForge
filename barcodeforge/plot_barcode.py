@@ -1,5 +1,6 @@
 """Plot barcode from CSV file."""
 
+import logging
 import math
 
 import matplotlib.pyplot as plt
@@ -7,7 +8,7 @@ import pandas as pd
 import seaborn as sns
 from matplotlib.colors import ListedColormap
 
-from .utils import print_debug, print_info, print_warning
+log = logging.getLogger(__name__)
 
 
 def create_barcode_visualization(
@@ -23,7 +24,7 @@ def create_barcode_visualization(
     )
     df = df.dropna(subset=["pos"])
     if df.empty:
-        print_warning("No plottable mutations found; skipping barcode plot.")
+        log.warning("No plottable mutations found; skipping barcode plot.")
         return
     df["pos"] = df["pos"].astype(int)
     wide = (
@@ -128,7 +129,7 @@ def create_barcode_visualization(
 
 
 def create_barcode_plot(
-    debug: bool, input_file_path: str, chunk_size: int, output_file_path: str
+    input_file_path: str, chunk_size: int, output_file_path: str
 ) -> None:
     """
     Reads a barcode CSV file, transforms it to long format, and generates a plot.
@@ -137,14 +138,12 @@ def create_barcode_plot(
         input_file_path: Path to the input barcode CSV file.
         output_file_path: Path to save the generated plot.
     """
-    if debug:
-        print_info(f"Reading barcode data from: {input_file_path}")
+    log.debug(f"Reading barcode data from: {input_file_path}")
     barcode_df = pd.read_csv(input_file_path, header=0, index_col=0)
 
-    if debug:
-        print_debug(f"Barcode DataFrame shape: {barcode_df.shape}")
-        print_debug(f"Barcode DataFrame columns: {barcode_df.columns.tolist()}")
-        print_info("Transforming barcode data to long format...")
+    log.debug(f"Barcode DataFrame shape: {barcode_df.shape}")
+    log.debug(f"Barcode DataFrame columns: {barcode_df.columns.tolist()}")
+    log.debug("Transforming barcode data to long format...")
     barcode_df_long = barcode_df.stack().reset_index()
     barcode_df_long.columns = ["Lineage", "Mutation", "z"]
 

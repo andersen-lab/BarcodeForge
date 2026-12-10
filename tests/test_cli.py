@@ -1,18 +1,15 @@
 import json
 import shutil
 from pathlib import Path
-from unittest.mock import ANY, MagicMock, call
+from unittest.mock import ANY, call
 
 import pandas as pd
 import pytest
 import typer.rich_utils
-from rich.console import Console
 from typer.testing import CliRunner
 
-import barcodeforge.utils
 from barcodeforge import __version__
 from barcodeforge.cli import app
-from barcodeforge.utils import STYLES
 
 
 # Helper function to create dummy files
@@ -126,7 +123,6 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
         "barcodeforge.cli.create_barcodes_from_lineage_paths"
     )
     mock_create_plot = mocker.patch("barcodeforge.cli.create_barcode_plot")
-    mocker.patch.object(barcodeforge.utils, "console", MagicMock(spec=Console))
 
     args = [
         "barcode",
@@ -151,7 +147,7 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
     final_barcodes_csv_fn = "barcode.csv"
     final_barcode_plot_fn = "barcode_plot.pdf"
 
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], None, False)
+    mock_resolve_format.assert_called_once_with(temp_files["tree"], None)
     mock_convert_tree.assert_called_once_with(
         input_file=temp_files["tree"],
         output_file=converted_tree_fn,
@@ -172,13 +168,11 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
     expected_subprocess_calls = [
         call(
             ["faToVcf", temp_files["alignment"], aligned_vcf_fn],
-            False,  # debug status passed
             success_message=ANY,
             error_message_prefix=ANY,
         ),
         call(
             expected_usher_cmd,
-            False,
             success_message=ANY,
             error_message_prefix=ANY,
         ),
@@ -197,7 +191,6 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
                 "-T",
                 "8",
             ],
-            False,
             success_message=ANY,
             error_message_prefix=ANY,
         ),
@@ -216,7 +209,6 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
                 "-T",
                 "8",
             ],
-            False,
             success_message=ANY,
             error_message_prefix=ANY,
         ),
@@ -224,7 +216,6 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
     mock_run_subp.assert_has_calls(expected_subprocess_calls, any_order=False)
 
     mock_process_reroot.assert_called_once_with(
-        debug=False,
         sample_muts_path=matutils_S_output_fn,
         reference_fasta_path=temp_files["ref_genome"],
         sequences_fasta_path=temp_files["alignment"],
@@ -233,13 +224,11 @@ def test_barcode_command_default_options(runner, temp_files, mocker):
         output_rerooted_lineage_paths_path=rerooted_lineage_paths_fn,
     )
     mock_create_barcodes.assert_called_once_with(
-        debug=False,
         input_file_path=rerooted_lineage_paths_fn,
         output_file_path=final_barcodes_csv_fn,
         prefix="",  # Default prefix ""
     )
     mock_create_plot.assert_called_once_with(
-        debug=False,
         input_file_path=final_barcodes_csv_fn,
         chunk_size=100,
         output_file_path=final_barcode_plot_fn,
@@ -259,7 +248,6 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
         "barcodeforge.cli.create_barcodes_from_lineage_paths"
     )
     mock_create_plot = mocker.patch("barcodeforge.cli.create_barcode_plot")
-    mocker.patch.object(barcodeforge.utils, "console", MagicMock(spec=Console))
 
     prefix = "MYPREFIX"
     custom_usher_args = "-U -l"
@@ -299,7 +287,7 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
     final_barcodes_csv_fn = f"{prefix}-barcode.csv"
     final_barcode_plot_fn = f"{prefix}-barcode_plot.pdf"
 
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], None, False)
+    mock_resolve_format.assert_called_once_with(temp_files["tree"], None)
     mock_convert_tree.assert_called_once_with(
         input_file=temp_files["tree"],
         output_file=converted_tree_fn,
@@ -323,13 +311,11 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
     expected_subprocess_calls = [
         call(
             ["faToVcf", temp_files["alignment"], aligned_vcf_fn],
-            False,
             success_message=ANY,
             error_message_prefix=ANY,
         ),
         call(
             expected_usher_cmd,
-            False,
             success_message=ANY,
             error_message_prefix=ANY,
         ),
@@ -348,7 +334,6 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
                 "-T",
                 custom_threads,
             ],
-            False,
             success_message=ANY,
             error_message_prefix=ANY,
         ),
@@ -367,7 +352,6 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
                 "-T",
                 custom_threads,
             ],
-            False,
             success_message=ANY,
             error_message_prefix=ANY,
         ),
@@ -375,7 +359,6 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
     mock_run_subp.assert_has_calls(expected_subprocess_calls, any_order=False)
 
     mock_process_reroot.assert_called_once_with(
-        debug=False,
         sample_muts_path=matutils_S_output_fn,
         reference_fasta_path=temp_files["ref_genome"],
         sequences_fasta_path=temp_files["alignment"],
@@ -384,13 +367,11 @@ def test_barcode_command_custom_options(runner, temp_files, mocker):
         output_rerooted_lineage_paths_path=rerooted_lineage_paths_fn,
     )
     mock_create_barcodes.assert_called_once_with(
-        debug=False,
         input_file_path=rerooted_lineage_paths_fn,
         output_file_path=final_barcodes_csv_fn,
         prefix=prefix,
     )
     mock_create_plot.assert_called_once_with(
-        debug=False,
         input_file_path=final_barcodes_csv_fn,
         chunk_size=100,
         output_file_path=final_barcode_plot_fn,
@@ -408,7 +389,6 @@ def test_barcode_command_nexus_tree(runner, temp_files, mocker):
     mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
     mocker.patch("barcodeforge.cli.create_barcodes_from_lineage_paths")
     mocker.patch("barcodeforge.cli.create_barcode_plot")
-    mocker.patch.object(barcodeforge.utils, "console", MagicMock(spec=Console))
 
     args = [
         "barcode",
@@ -427,7 +407,7 @@ def test_barcode_command_nexus_tree(runner, temp_files, mocker):
     aligned_vcf_fn = f"{intermediate_dir}/aligned.vcf"
     tree_pb_fn = f"{intermediate_dir}/tree.pb"
 
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], "nexus", False)
+    mock_resolve_format.assert_called_once_with(temp_files["tree"], "nexus")
     mock_convert_tree.assert_called_once_with(
         input_file=temp_files["tree"],
         output_file=converted_tree_fn,
@@ -447,7 +427,6 @@ def test_barcode_command_nexus_tree(runner, temp_files, mocker):
     ]
     mock_run_subp.assert_any_call(
         expected_usher_cmd,
-        False,
         success_message=ANY,
         error_message_prefix=ANY,
     )
@@ -462,7 +441,6 @@ def test_barcode_command_newick_tree_reformat(runner, temp_files, mocker):
     mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
     mocker.patch("barcodeforge.cli.create_barcodes_from_lineage_paths")
     mocker.patch("barcodeforge.cli.create_barcode_plot")
-    mocker.patch.object(barcodeforge.utils, "console", MagicMock(spec=Console))
 
     args = [
         "barcode",
@@ -477,7 +455,7 @@ def test_barcode_command_newick_tree_reformat(runner, temp_files, mocker):
     assert result.exit_code == 0, f"CLI failed: {result.output}"
 
     converted_tree_fn = "barcodeforge_workdir/converted_tree.nwk"
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], "newick", False)
+    mock_resolve_format.assert_called_once_with(temp_files["tree"], "newick")
     mock_convert_tree.assert_called_once_with(
         input_file=temp_files["tree"],
         output_file=converted_tree_fn,
@@ -486,9 +464,7 @@ def test_barcode_command_newick_tree_reformat(runner, temp_files, mocker):
 
 
 def test_barcode_command_debug_flag(runner, temp_files, mocker):
-    mock_run_subp = mocker.patch(
-        "barcodeforge.cli.run_subprocess_command", return_value=True
-    )
+    mocker.patch("barcodeforge.cli.run_subprocess_command", return_value=True)
     mock_resolve_format = mocker.patch(
         "barcodeforge.cli.resolve_tree_format", return_value="newick"
     )
@@ -498,9 +474,6 @@ def test_barcode_command_debug_flag(runner, temp_files, mocker):
         "barcodeforge.cli.create_barcodes_from_lineage_paths"
     )
     mock_create_plot = mocker.patch("barcodeforge.cli.create_barcode_plot")
-    mock_cli_console = mocker.patch.object(
-        barcodeforge.utils, "console", MagicMock(spec=Console)
-    )
 
     args = [
         "--debug",  # Main CLI debug flag
@@ -522,12 +495,8 @@ def test_barcode_command_debug_flag(runner, temp_files, mocker):
     final_barcodes_csv_fn = "barcode.csv"
     final_barcode_plot_fn = "barcode_plot.pdf"
 
-    mock_cli_console.print.assert_any_call(
-        "[DEBUG] Debug mode is ON",
-        style=STYLES["debug"],
-        markup=False,
-    )
-    mock_resolve_format.assert_called_once_with(temp_files["tree"], None, True)
+    assert result.output.startswith("[DEBUG] Debug mode is ON\n")
+    mock_resolve_format.assert_called_once_with(temp_files["tree"], None)
     mock_convert_tree.assert_called_once_with(
         input_file=temp_files["tree"],
         output_file="barcodeforge_workdir/converted_tree.nwk",  # Unprefixed
@@ -535,7 +504,6 @@ def test_barcode_command_debug_flag(runner, temp_files, mocker):
     )
 
     mock_process_reroot.assert_called_once_with(
-        debug=True,
         sample_muts_path=matutils_S_output_fn,
         reference_fasta_path=temp_files["ref_genome"],
         sequences_fasta_path=temp_files["alignment"],
@@ -544,20 +512,15 @@ def test_barcode_command_debug_flag(runner, temp_files, mocker):
         output_rerooted_lineage_paths_path=rerooted_lineage_paths_fn,
     )
     mock_create_barcodes.assert_called_once_with(
-        debug=True,
         input_file_path=rerooted_lineage_paths_fn,
         output_file_path=final_barcodes_csv_fn,
         prefix="",
     )
     mock_create_plot.assert_called_once_with(
-        debug=True,
         input_file_path=final_barcodes_csv_fn,
         chunk_size=100,
         output_file_path=final_barcode_plot_fn,
     )
-
-    for call_obj in mock_run_subp.call_args_list:
-        assert call_obj.args[1] is True  # debug=True passed to all subprocess calls
 
 
 def test_barcode_command_missing_file(runner, temp_files):
@@ -648,7 +611,6 @@ def test_barcode_command_reference_not_first_in_alignment(runner, temp_files, mo
     mock_process_reroot = mocker.patch("barcodeforge.cli.process_and_reroot_lineages")
     mocker.patch("barcodeforge.cli.create_barcodes_from_lineage_paths")
     mocker.patch("barcodeforge.cli.create_barcode_plot")
-    mocker.patch.object(barcodeforge.utils, "console", MagicMock(spec=Console))
 
     intermediate_dir = "barcodeforge_workdir"
     corrected_alignment_fn = f"{intermediate_dir}/alignment_with_reference.fasta"
@@ -668,7 +630,6 @@ def test_barcode_command_reference_not_first_in_alignment(runner, temp_files, mo
         # faToVcf and rerooting should use the corrected alignment, not the input.
         mock_run_subp.assert_any_call(
             ["faToVcf", corrected_alignment_fn, aligned_vcf_fn],
-            False,
             success_message=ANY,
             error_message_prefix=ANY,
         )
