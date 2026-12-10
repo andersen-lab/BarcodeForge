@@ -1,6 +1,7 @@
 """Source https://gist.github.com/huddlej/5d7bd023d3807c698bd18c706974f2db"""
 
 import json
+import logging
 from typing import Any
 
 import Bio.Phylo
@@ -10,7 +11,7 @@ import pandas as pd
 import typer
 from augur.utils import annotate_parents_for_tree
 
-from .utils import print_error, print_success, print_warning
+log = logging.getLogger(__name__)
 
 
 def json_to_tree(json_dict, root=True, parent_cumulative_branch_length=None):
@@ -146,10 +147,10 @@ def process_auspice_json(
         with open(tree_json_path, "r", encoding="utf-8") as fh:
             tree_json_data = json.load(fh)
     except FileNotFoundError:
-        print_error(f"Tree JSON file not found at '{tree_json_path}'")
+        log.error(f"Tree JSON file not found at '{tree_json_path}'")
         raise typer.Abort()
     except json.JSONDecodeError:
-        print_error(f"Could not decode JSON from '{tree_json_path}'")
+        log.error(f"Could not decode JSON from '{tree_json_path}'")
         raise typer.Abort()
 
     tree = json_to_tree(tree_json_data)
@@ -162,9 +163,9 @@ def process_auspice_json(
                 output_tree_path,
                 "newick",
             )
-            print_success(f"Tree successfully written to '{output_tree_path}'")
+            log.info(f"Tree successfully written to '{output_tree_path}'")
         except Exception as e:  # noqa: BLE001 - report any write failure as a CLI error
-            print_error(f"Error writing Newick tree to '{output_tree_path}': {e}")
+            log.error(f"Error writing Newick tree to '{output_tree_path}': {e}")
             raise typer.Abort()
 
     if output_metadata_path:
@@ -181,7 +182,7 @@ def process_auspice_json(
                 attrs_set.update(getattr(tree.root, "branch_attrs", {}).keys())
 
             if not attrs_set:
-                print_warning(
+                log.warning(
                     "Could not auto-detect any attributes from the tree root. "
                     "The metadata output might be sparse or only contain 'name'. "
                     "Consider using --attributes to specify columns."
@@ -256,14 +257,12 @@ def process_auspice_json(
                 header=True,
                 index=False,
             )
-            print_success(f"Metadata successfully written to '{output_metadata_path}'")
+            log.info(f"Metadata successfully written to '{output_metadata_path}'")
         except Exception as e:  # noqa: BLE001 - report any write failure as a CLI error
-            print_error(f"Error writing metadata to '{output_metadata_path}': {e}")
+            log.error(f"Error writing metadata to '{output_metadata_path}': {e}")
             raise typer.Abort()
 
     if not output_tree_path and not output_metadata_path:
         # This case should be handled by the CLI command to require at least one output.
         # However, a warning here is fine if called directly.
-        print_warning(
-            "No output requested. Use --output-tree and/or --output-metadata."
-        )
+        log.warning("No output requested. Use --output-tree and/or --output-metadata.")

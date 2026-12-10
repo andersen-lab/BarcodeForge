@@ -1,12 +1,9 @@
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 import typer
-from rich.console import Console
 
-import barcodeforge.utils
 from barcodeforge.format_tree import _remove_quotes_from_file, convert_nexus_to_newick
 
 # Sample Nexus content
@@ -136,17 +133,13 @@ def test_input_file_not_found(temp_dir):
         ),
     ],
 )
-def test_wrong_input_format_aborts_with_message(temp_dir, content, read_as):
+def test_wrong_input_format_aborts_with_message(temp_dir, content, read_as, caplog):
     # Used to end in a dendropy traceback.
     tree_file = temp_dir / "tree.txt"
     tree_file.write_text(content)
-    recording_console = Console(record=True, width=1000)  # no line wrapping
-    with (
-        patch.object(barcodeforge.utils, "console", recording_console),
-        pytest.raises(typer.Abort),
-    ):
+    with pytest.raises(typer.Abort):
         convert_nexus_to_newick(tree_file, temp_dir / "out.nwk", input_format=read_as)
-    assert f"as a {read_as} tree" in recording_console.export_text()
+    assert f"as a {read_as} tree" in caplog.text
 
 
 # Tests for _remove_quotes_from_file

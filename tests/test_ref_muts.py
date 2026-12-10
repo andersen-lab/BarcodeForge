@@ -1,13 +1,12 @@
 import copy  # Ensure copy is imported
+import logging
 from collections import OrderedDict
-from unittest.mock import MagicMock  # For console mocking
 
 import pandas as pd
 import pytest
 import typer
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
-from rich.console import Console  # For console spec
 
 from barcodeforge.ref_muts import (
     _compare_sequences,
@@ -197,7 +196,6 @@ def test_process_and_reroot_lineages_ref_present(
     output_rerooted_lineages = tmp_path / "rerooted_lineages.tsv"
 
     process_and_reroot_lineages(
-        debug=False,
         sample_muts_path=str(muts_file_ref_present),
         reference_fasta_path=sample_ref_fasta_file,
         sequences_fasta_path=sample_seqs_fasta_file,  # sampleA is in here
@@ -240,7 +238,7 @@ def test_process_and_reroot_lineages_ref_not_in_muts_infer_root(
     sample_ref_fasta_file,  # ref_genome: AAAAAAAAAA
     sample_lineage_paths_file,
     tmp_path,
-    mocker,
+    caplog,
 ):
     # 1. Setup: ref.id is "ref_genome"
     # sample_muts_path does not contain "ref_genome"
@@ -264,11 +262,9 @@ def test_process_and_reroot_lineages_ref_not_in_muts_infer_root(
     output_additional_muts = tmp_path / "additional_muts_infer.tsv"
     output_rerooted_lineages = tmp_path / "rerooted_lineages_infer.tsv"
 
-    mocked_console = MagicMock(spec=Console)
-    mocker.patch("barcodeforge.utils.console", mocked_console)
+    caplog.set_level(logging.INFO, logger="barcodeforge")
 
     process_and_reroot_lineages(
-        debug=False,
         sample_muts_path=str(muts_file),
         reference_fasta_path=sample_ref_fasta_file,  # ref_genome AAAAAAAAAA
         sequences_fasta_path=str(seqs_file),
@@ -281,11 +277,11 @@ def test_process_and_reroot_lineages_ref_not_in_muts_infer_root(
     assert output_rerooted_lineages.exists()
 
     # Verify warning for inferred root
-    expected_warning_call_substr = "[WARNING] Reference ref_genome not present in sample mutations file. Inferring root sequence."
-    assert any(
-        expected_warning_call_substr in str(c_args)
-        for c_args in mocked_console.print.call_args_list
-    )
+    assert (
+        "barcodeforge.ref_muts",
+        logging.WARNING,
+        "Reference ref_genome not present in sample mutations file. Inferring root sequence.",
+    ) in caplog.record_tuples
 
     # Verify content of additional_muts.tsv
     # For this test, we are primarily concerned that the inference path is taken
@@ -326,7 +322,7 @@ def test_process_and_reroot_lineages_warning_missing_sample_in_fasta(
     sample_ref_fasta_file,  # ref_genome
     sample_lineage_paths_file,
     tmp_path,
-    mocker,
+    caplog,
 ):
     # sample_muts_path with sampleA (valid) and sampleMissing (not in FASTA)
     # 1 out of 2 samples missing, so summary warning is printed
@@ -343,14 +339,12 @@ def test_process_and_reroot_lineages_warning_missing_sample_in_fasta(
     output_additional_muts = tmp_path / "additional_muts_missing_fasta.tsv"
     output_rerooted_lineages = tmp_path / "rerooted_lineages_missing_fasta.tsv"
 
-    mocked_console = MagicMock(spec=Console)
-    mocker.patch("barcodeforge.utils.console", mocked_console)
+    caplog.set_level(logging.INFO, logger="barcodeforge")
 
     # Inferred root will be based on sampleA only: AAAAAAAAAA
     # Additional muts (ref vs inferred): none
     # Rerooted paths: original
     process_and_reroot_lineages(
-        debug=False,
         sample_muts_path=str(muts_file),
         reference_fasta_path=sample_ref_fasta_file,
         sequences_fasta_path=str(seqs_file),
@@ -364,19 +358,13 @@ def test_process_and_reroot_lineages_warning_missing_sample_in_fasta(
 
     # Verify summary warning is shown (any missing samples triggers warning)
     expected_warning_call_substr = "1 out of 2 samples"
-    assert any(
-        expected_warning_call_substr in str(c_args)
-        for c_args in mocked_console.print.call_args_list
-    )
+    assert expected_warning_call_substr in caplog.text
 
-    # Verify per-sample warning is NOT shown when debug=False
+    # The per-sample message is DEBUG level, so it isn't shown without --debug
     per_sample_warning_substr = (
         "Sample sampleMissing not found in FASTA file. Skipping."
     )
-    assert not any(
-        per_sample_warning_substr in str(c_args)
-        for c_args in mocked_console.print.call_args_list
-    )
+    assert not per_sample_warning_substr in caplog.text
 
     # Verify inference based on sampleA
     df_add_muts = pd.read_csv(output_additional_muts, sep="\t")
@@ -399,9 +387,9 @@ def test_process_and_reroot_lineages_debug_shows_per_sample_warning(
     sample_ref_fasta_file,  # ref_genome
     sample_lineage_paths_file,
     tmp_path,
-    mocker,
+    caplog,
 ):
-    # When debug=True, the per-sample warning should be shown for each missing sample
+    # With --debug (DEBUG level), the per-sample message is shown for each missing sample
     muts_content = "sampleA\tgene1:A2T,A7G\nsampleMissing\tgene1:C1G"
     muts_file = tmp_path / "debug_missing_muts.tsv"
     muts_file.write_text(muts_content)
@@ -413,11 +401,9 @@ def test_process_and_reroot_lineages_debug_shows_per_sample_warning(
     output_additional_muts = tmp_path / "additional_muts_debug.tsv"
     output_rerooted_lineages = tmp_path / "rerooted_lineages_debug.tsv"
 
-    mocked_console = MagicMock(spec=Console)
-    mocker.patch("barcodeforge.utils.console", mocked_console)
+    caplog.set_level(logging.DEBUG, logger="barcodeforge")
 
     process_and_reroot_lineages(
-        debug=True,
         sample_muts_path=str(muts_file),
         reference_fasta_path=sample_ref_fasta_file,
         sequences_fasta_path=str(seqs_file),
@@ -426,21 +412,18 @@ def test_process_and_reroot_lineages_debug_shows_per_sample_warning(
         output_rerooted_lineage_paths_path=str(output_rerooted_lineages),
     )
 
-    # Verify per-sample warning IS shown when debug=True
+    # Verify the per-sample message IS shown at DEBUG level
     per_sample_warning_substr = (
         "Sample sampleMissing not found in FASTA file. Skipping."
     )
-    assert any(
-        per_sample_warning_substr in str(c_args)
-        for c_args in mocked_console.print.call_args_list
-    )
+    assert per_sample_warning_substr in caplog.text
 
 
 def test_process_and_reroot_lineages_summary_warning_any_missing(
     sample_ref_fasta_file,
     sample_lineage_paths_file,
     tmp_path,
-    mocker,
+    caplog,
 ):
     # 1 out of 5 samples missing — warning is always shown when any samples are missing
     muts_content = (
@@ -465,11 +448,9 @@ def test_process_and_reroot_lineages_summary_warning_any_missing(
     output_additional_muts = tmp_path / "additional_muts_below.tsv"
     output_rerooted_lineages = tmp_path / "rerooted_lineages_below.tsv"
 
-    mocked_console = MagicMock(spec=Console)
-    mocker.patch("barcodeforge.utils.console", mocked_console)
+    caplog.set_level(logging.INFO, logger="barcodeforge")
 
     process_and_reroot_lineages(
-        debug=False,
         sample_muts_path=str(muts_file),
         reference_fasta_path=sample_ref_fasta_file,
         sequences_fasta_path=str(seqs_file),
@@ -480,7 +461,4 @@ def test_process_and_reroot_lineages_summary_warning_any_missing(
 
     # Verify summary warning IS shown even when only 1 out of 5 samples is missing
     summary_warning_substr = "were not found in the FASTA file"
-    assert any(
-        summary_warning_substr in str(c_args)
-        for c_args in mocked_console.print.call_args_list
-    )
+    assert summary_warning_substr in caplog.text

@@ -2,10 +2,14 @@
 
 # This script is a modified version of the https://github.com/andersen-lab/Freyja/blob/main/freyja/convert_paths2barcodes.py
 
+import logging
+
 import pandas as pd
 import typer
 
-from .utils import print_error, print_info, print_success, sortFun
+from .utils import sortFun
+
+log = logging.getLogger(__name__)
 
 
 def parse_tree_paths(df: pd.DataFrame) -> pd.DataFrame:
@@ -124,9 +128,9 @@ def check_no_flip_pairs(barcode_file: str):
         if (d[-1] + d[1 : len(d) - 1] + d[0]) in df_barcodes.columns
     ]
     if len(flipPairs) == 0:
-        print_success("PASS: no flip pairs found in the generated barcode file.")
+        log.info("PASS: no flip pairs found in the generated barcode file.")
     else:
-        print_error(f"FAIL: flip pairs found: {flipPairs}")
+        log.error(f"FAIL: flip pairs found: {flipPairs}")
         raise typer.Abort()
 
 
@@ -145,7 +149,7 @@ def check_allele_consistency(df_barcodes: pd.DataFrame):
     if not bad_pos.empty:
         pos = bad_pos.index[0]
         conflicting = ref_series[pos].unique()
-        print_error(
+        log.error(
             f"Position {pos} has multiple reference alleles: {', '.join(repr(a) for a in conflicting)}"
         )
         raise typer.Abort()
@@ -158,7 +162,7 @@ def check_allele_consistency(df_barcodes: pd.DataFrame):
     if invalid_mask.any(axis=None):
         offending_pos = invalid_mask.columns[invalid_mask.any(axis=0)][0]
         lineages = pos_sums.index[invalid_mask[offending_pos]].tolist()
-        print_error(
+        log.error(
             f"Position {offending_pos} has multiple alternative alleles in lineages: {lineages}"
         )
         raise typer.Abort()
@@ -252,7 +256,7 @@ def replace_underscore_with_dash(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def create_barcodes_from_lineage_paths(
-    debug: bool, input_file_path: str, output_file_path: str, prefix: str = ""
+    input_file_path: str, output_file_path: str, prefix: str = ""
 ):
     """
     Generates a barcode CSV file from a lineage paths TSV file.
@@ -262,33 +266,29 @@ def create_barcodes_from_lineage_paths(
         output_file_path: Path to save the generated barcodes (CSV format).
         prefix: Optional prefix to add to lineage names in the barcode file.
     """
-    if debug:
-        print_info(f"Reading lineage paths from: {input_file_path}")
+    log.debug(f"Reading lineage paths from: {input_file_path}")
     df = pd.read_csv(input_file_path, sep="\t")
 
-    if debug:
-        print_info("Parsing tree paths...")
+    log.debug("Parsing tree paths...")
     df = parse_tree_paths(df)
 
-    print_info("Converting to barcodes...")
+    log.info("Converting to barcodes...")
     df_barcodes = convert_to_barcodes(df)
 
     if prefix and prefix.strip() != "":
-        print_info(f"Adding prefix '{prefix}' to lineage names...")
+        log.info(f"Adding prefix '{prefix}' to lineage names...")
         df_barcodes.index = [prefix + "-" + str(i) for i in df_barcodes.index]
 
-    print_info("Performing reversion checking...")
+    log.info("Performing reversion checking...")
     df_barcodes = reversion_checking(df_barcodes)
 
-    print_info("Checking mutation chains...")
+    log.info("Checking mutation chains...")
     df_barcodes = check_mutation_chain(df_barcodes)
 
-    if debug:
-        print_info("Replacing underscores with dashes in lineage names...")
+    log.debug("Replacing underscores with dashes in lineage names...")
     df_barcodes = replace_underscore_with_dash(df_barcodes)
 
-    if debug:
-        print_info("Sorting barcode columns...")
+    log.debug("Sorting barcode columns...")
     df_barcodes = df_barcodes.reindex(sorted(df_barcodes.columns, key=sortFun), axis=1)
 
     # Drop unclassified lineage if it exists
@@ -296,7 +296,7 @@ def create_barcodes_from_lineage_paths(
         df_barcodes = df_barcodes.drop(index="unclassified")
 
     df_barcodes.to_csv(output_file_path)
-    print_success(f"Barcode file saved to: {output_file_path}")
+    log.info(f"Barcode file saved to: {output_file_path}")
 
     # Test for flip pairs in the final output file
     check_no_flip_pairs(output_file_path)

@@ -1,42 +1,53 @@
+import logging
 import os
 import re
 import subprocess
+import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from enum import StrEnum
 
 import typer
 from Bio import SeqIO
-from rich.console import Console
 
-console = Console()
-
-STYLES = {
-    "info": "blue",
-    "success": "green",
-    "error": "bold red",
-    "warning": "yellow",
-    "debug": "cyan",
-}
+log = logging.getLogger(__name__)
 
 
-def print_error(msg: str) -> None:
-    console.print(f"[ERROR] {msg}", style=STYLES["error"], markup=False)
+@contextmanager
+def setup_logging(debug: bool) -> Generator[None]:
+    """Prints log messages to stdout as `[LEVEL] message` inside the `with` block.
 
+    Shows BarcodeForge's DEBUG messages and up with `--debug`, INFO and up
+    otherwise. Other libraries' messages are shown from WARNING up.
 
-def print_warning(msg: str) -> None:
-    console.print(f"[WARNING] {msg}", style=STYLES["warning"], markup=False)
-
-
-def print_success(msg: str) -> None:
-    console.print(f"[SUCCESS] {msg}", style=STYLES["success"], markup=False)
-
-
-def print_info(msg: str, bold: bool = False) -> None:
-    style = f"bold {STYLES['info']}" if bold else STYLES["info"]
-    console.print(f"[INFO] {msg}", style=style, markup=False)
-
-
-def print_debug(msg: str) -> None:
-    console.print(f"[DEBUG] {msg}", style=STYLES["debug"], markup=False)
+    The root logger's handlers are replaced, not added to: ete4 sets up its own
+    when it is imported (INFO and up, to stderr, with timestamps), which would
+    print every message a second time. The previous handlers and levels are put
+    back when the block exits, so nothing is left writing to a stream that has
+    since closed (for example a test's captured output).
+    """
+    root = logging.getLogger()
+    package = logging.getLogger("barcodeforge")
+    old_handlers, old_root_level, old_package_level = (
+        root.handlers[:],
+        root.level,
+        package.level,
+    )
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
+    for h in old_handlers:
+        root.removeHandler(h)
+    root.addHandler(handler)
+    root.setLevel(logging.WARNING)
+    package.setLevel(logging.DEBUG if debug else logging.INFO)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+        for h in old_handlers:
+            root.addHandler(h)
+        root.setLevel(old_root_level)
+        package.setLevel(old_package_level)
 
 
 class TreeFormat(StrEnum):
@@ -50,15 +61,12 @@ class TreeFormat(StrEnum):
     NEXUS = "nexus"
 
 
-def resolve_tree_format(
-    tree_path: str, specified_format: str | None, debug: bool
-) -> TreeFormat:
+def resolve_tree_format(tree_path: str, specified_format: str | None) -> TreeFormat:
     """
     Resolves the format of a phylogenetic tree file based on its extension or specified_format.
     Args:
         tree_path (str): Path to the tree file.
         specified_format (str | None): User-specified format ('newick' or 'nexus').
-        debug (bool): If True, prints debug information.
     Returns:
         TreeFormat: Resolved format (TreeFormat.NEWICK or TreeFormat.NEXUS).
     Raises:
@@ -76,16 +84,15 @@ def resolve_tree_format(
         elif ext_lower == ".nexus":
             resolved_format = TreeFormat.NEXUS
         else:
-            print_error(
+            log.error(
                 f"Unknown tree format for file '{tree_path}'. Extension '{ext}' is not recognized."
             )
-            print_error(
+            log.error(
                 "Please specify the format using --tree-format ('newick' or 'nexus')."
             )
             raise typer.Abort()
 
-    if debug:
-        print_debug(f"Resolved tree format for '{tree_path}': {resolved_format}")
+    log.debug(f"Resolved tree format for '{tree_path}': {resolved_format}")
     return resolved_format
 
 
@@ -93,7 +100,6 @@ def ensure_reference_is_first_in_alignment(
     reference_genome_path: str,
     alignment_path: str,
     output_alignment_path: str,
-    debug: bool,
 ) -> str:
     """
     Ensures the reference genome is the first sequence in the alignment.
@@ -110,7 +116,6 @@ def ensure_reference_is_first_in_alignment(
         alignment_path (str): Path to the alignment FASTA file.
         output_alignment_path (str): Path to write the corrected alignment to if
             the reference genome needs to be added.
-        debug (bool): If True, prints debug information.
     Returns:
         str: Path to the alignment to use downstream (the original path if no
             change was needed, otherwise ``output_alignment_path``).
@@ -122,7 +127,7 @@ def ensure_reference_is_first_in_alignment(
         ref = SeqIO.read(reference_genome_path, "fasta")
     except ValueError as e:
         # SeqIO.read raises ValueError if the file has zero or more than one record.
-        print_error(
+        log.error(
             f"Reference genome '{reference_genome_path}' must contain exactly one "
             f"sequence ({e})."
         )
@@ -130,24 +135,23 @@ def ensure_reference_is_first_in_alignment(
     records = list(SeqIO.parse(alignment_path, "fasta"))
 
     if not records:
-        print_error(f"Alignment file '{alignment_path}' contains no sequences.")
+        log.error(f"Alignment file '{alignment_path}' contains no sequences.")
         raise typer.Abort()
 
     if records[0].id == ref.id:
-        if debug:
-            print_debug(
-                f"Reference genome '{ref.id}' is already the first sequence in the alignment."
-            )
+        log.debug(
+            f"Reference genome '{ref.id}' is already the first sequence in the alignment."
+        )
         return alignment_path
 
-    print_warning(
+    log.warning(
         f"The first sequence in the alignment ('{records[0].id}') is not the "
         f"reference genome ('{ref.id}'). Prepending the reference genome to the alignment."
     )
 
     alignment_width = len(records[0].seq)
     if len(ref.seq) != alignment_width:
-        print_error(
+        log.error(
             f"Cannot add the reference genome to the alignment: the reference length "
             f"({len(ref.seq)}) does not match the aligned sequence length "
             f"({alignment_width}). faToVcf requires all sequences to be the same length. "
@@ -159,24 +163,24 @@ def ensure_reference_is_first_in_alignment(
     # sample names, then place the reference genome first.
     corrected = [ref] + [rec for rec in records if rec.id != ref.id]
     SeqIO.write(corrected, output_alignment_path, "fasta")
-    print_success(
+    log.info(
         f"Wrote corrected alignment with reference genome '{ref.id}' as the first "
-        f"sequence to {output_alignment_path}"
+        f"sequence to {output_alignment_path}",
     )
     return output_alignment_path
 
 
 def run_subprocess_command(
     cmd: list[str],
-    debug: bool,
     success_message: str = "Successfully executed command.",
     error_message_prefix: str = "Error executing command",
 ) -> bool:
     """
-    Runs a subprocess command and handles errors with rich output.
+    Runs a subprocess command and logs its progress and errors.
+
+    The command's stdout and stderr are logged at DEBUG level (shown with --debug).
     Args:
         cmd (list[str]): Command to run as a list of strings.
-        debug (bool): If True, prints debug information.
         success_message (str): Message to print on successful execution.
         error_message_prefix (str): Prefix for error messages.
     Returns:
@@ -184,36 +188,33 @@ def run_subprocess_command(
     Raises:
         typer.Abort: If the command fails or is not found.
     """
-    if debug:
-        print_debug(f"Running command: {' '.join(cmd)}")
+    log.debug(f"Running command: {' '.join(cmd)}")
 
     try:
         process_result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-        if debug:
-            if process_result.stdout:
-                print_debug(f"{cmd[0]} stdout:\n{process_result.stdout}")
-            if process_result.stderr:
-                print_debug(f"{cmd[0]} stderr:\n{process_result.stderr}")
+        if process_result.stdout:
+            log.debug(f"{cmd[0]} stdout:\n{process_result.stdout}")
+        if process_result.stderr:
+            log.debug(f"{cmd[0]} stderr:\n{process_result.stderr}")
         if success_message:
-            print_success(success_message)
+            log.info(success_message)
         return True
     except FileNotFoundError:
-        print_error(
+        log.error(
             f"{error_message_prefix}: {cmd[0]} command not found. Please ensure it is installed and in your PATH."
         )
         raise typer.Abort()
     except PermissionError:
-        print_error(
+        log.error(
             f"{error_message_prefix}: {cmd[0]} is not executable. Please check its file permissions."
         )
         raise typer.Abort()
     except subprocess.CalledProcessError as e:
-        print_error(f"{error_message_prefix} {cmd[0]}: {e}")
-        if debug:
-            if e.stdout:
-                print_debug(f"{cmd[0]} stdout:\n{e.stdout}")
-            if e.stderr:
-                print_debug(f"{cmd[0]} stderr:\n{e.stderr}")
+        log.error(f"{error_message_prefix} {cmd[0]}: {e}")
+        if e.stdout:
+            log.debug(f"{cmd[0]} stdout:\n{e.stdout}")
+        if e.stderr:
+            log.debug(f"{cmd[0]} stderr:\n{e.stderr}")
         raise typer.Abort()
 
 
