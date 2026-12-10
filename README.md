@@ -6,7 +6,7 @@ A CLI tool for generating pathogen-specific barcodes for Freyja.
 
 ## Installation
 
-BarcodeForge requires **Python >= 3.10** (tested on 3.10–3.13).
+BarcodeForge requires **Python >= 3.11** (tested on 3.11–3.14).
 
 ### Conda (recommended)
 
