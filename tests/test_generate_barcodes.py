@@ -1,16 +1,17 @@
-import pytest
-import pandas as pd
 import click
+import pandas as pd
+import pytest
+
 from barcodeforge.generate_barcodes import (
-    parse_tree_paths,
-    convert_to_barcodes,
-    reversion_checking,
-    check_no_flip_pairs,
-    identify_chains,
-    check_mutation_chain,
-    replace_underscore_with_dash,
-    create_barcodes_from_lineage_paths,
     check_allele_consistency,
+    check_mutation_chain,
+    check_no_flip_pairs,
+    convert_to_barcodes,
+    create_barcodes_from_lineage_paths,
+    identify_chains,
+    parse_tree_paths,
+    replace_underscore_with_dash,
+    reversion_checking,
 )
 
 
@@ -155,10 +156,7 @@ def temp_barcode_file(tmp_path):
 
 def test_test_no_flip_pairs_no_flips(temp_barcode_file):
     # This should pass without raising an exception
-    try:
-        check_no_flip_pairs(str(temp_barcode_file))  # Renamed from test_no_flip_pairs
-    except Exception as e:
-        pytest.fail(f"check_no_flip_pairs raised an exception unexpectedly: {e}")
+    check_no_flip_pairs(str(temp_barcode_file))
 
 
 @pytest.fixture

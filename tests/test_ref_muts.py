@@ -1,19 +1,21 @@
-import pytest
+import copy  # Ensure copy is imported
+from collections import OrderedDict
+from unittest.mock import MagicMock  # For console mocking
+
 import pandas as pd
+import pytest
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
-from collections import OrderedDict
-import copy  # Ensure copy is imported
-from unittest.mock import MagicMock  # For console mocking
 from rich.console import Console  # For console spec
+
 from barcodeforge.ref_muts import (
-    _load_sample_mutations,
-    _extract_mutations,
-    _reverse_mutations_to_root,
-    _construct_root_sequence,
     _compare_sequences,
+    _construct_root_sequence,
     _derive_root_sequence,
+    _extract_mutations,
+    _load_sample_mutations,
     _parse_tree_paths,  # This seems to be a duplicate from generate_barcodes, consider refactoring
+    _reverse_mutations_to_root,
     _sanitize_mutation_data,
     process_and_reroot_lineages,
 )
@@ -212,7 +214,7 @@ def test_process_and_reroot_lineages_ref_present(
 
     # Check rerooted lineages (A1T should be prepended)
     df_rerooted = pd.read_csv(output_rerooted_lineages, sep="\t")
-    assert "T1A" in df_rerooted.loc[0, "from_tree_root"]
+    assert "T1A" in str(df_rerooted.loc[0, "from_tree_root"])
 
 
 def test_parse_tree_paths_ref_muts_version(tmp_path):

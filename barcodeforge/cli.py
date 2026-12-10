@@ -1,21 +1,23 @@
 import os
 import shlex
+
 import rich_click as click
+
+from . import __version__
+from .auspice_tree_to_table import process_auspice_json
 from .format_tree import convert_nexus_to_newick
-from .utils import (
-    resolve_tree_format,
-    run_subprocess_command,
-    ensure_reference_is_first_in_alignment,
-    print_error,
-    print_success,
-    print_info,
-    print_debug,
-)
-from .ref_muts import process_and_reroot_lineages
 from .generate_barcodes import create_barcodes_from_lineage_paths
 from .plot_barcode import create_barcode_plot
-from .auspice_tree_to_table import process_auspice_json
-from . import __version__
+from .ref_muts import process_and_reroot_lineages
+from .utils import (
+    ensure_reference_is_first_in_alignment,
+    print_debug,
+    print_error,
+    print_info,
+    print_success,
+    resolve_tree_format,
+    run_subprocess_command,
+)
 
 
 @click.group()

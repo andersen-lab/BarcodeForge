@@ -1,14 +1,16 @@
-import pytest
 import json
-import pandas as pd
-from click.testing import CliRunner
-from barcodeforge.cli import cli
-from barcodeforge import __version__
-from pathlib import Path
 import shutil
-from unittest.mock import call, ANY, MagicMock
+from pathlib import Path
+from unittest.mock import ANY, MagicMock, call
+
+import pandas as pd
+import pytest
+from click.testing import CliRunner
 from rich.console import Console
+
 import barcodeforge.utils
+from barcodeforge import __version__
+from barcodeforge.cli import cli
 from barcodeforge.utils import STYLES
 
 

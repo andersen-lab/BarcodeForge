@@ -1,14 +1,16 @@
+import re
+from collections import OrderedDict
+
 import pandas as pd
 import rich_click as click
 from Bio import SeqIO
-from collections import OrderedDict
-import re
+
 from .utils import (
-    print_warning,
-    print_success,
-    print_info,
     print_debug,
     print_error,
+    print_info,
+    print_success,
+    print_warning,
 )
 
 
@@ -40,7 +42,7 @@ def _reverse_mutations_to_root(muts):
             nuc_loc = int(i[1:-1])
             # Here the tip mutations are reversed to the root node.
             # The base is the nucleotide of the tip node.
-            if nuc_loc in root_muts.keys():
+            if nuc_loc in root_muts:
                 root_muts[nuc_loc]["mut"] = i[0]
             else:
                 root_muts[nuc_loc] = {
@@ -106,7 +108,7 @@ def _parse_tree_paths(df):
 
 def _sanitize_mutation_data(mutations):
     tmp_mutations = {}
-    for i in mutations.keys():
+    for i in mutations:
         # Note: Insertions and deletions are not included in the additional mutations list
         if "-" in mutations[i]["root"] or "-" in mutations[i]["ref"]:
             continue
@@ -151,7 +153,7 @@ def process_and_reroot_lineages(
             )
         )
         # change base key to ref and mut key to root
-        for i in additional_muts.keys():
+        for i in additional_muts:
             additional_muts[i]["ref"] = additional_muts[i].pop("base")
             additional_muts[i]["root"] = additional_muts[i].pop("mut")
 
@@ -199,7 +201,7 @@ def process_and_reroot_lineages(
     )
     # append additional mutations to the begining from_tree_root column list
     additional_muts_list = []
-    for i in additional_muts.keys():
+    for i in additional_muts:
         additional_muts_list.append(
             str(additional_muts[i]["ref"] + str(i) + additional_muts[i]["root"])
         )
