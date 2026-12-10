@@ -51,7 +51,6 @@ def _construct_root_sequence(root_muts, seq):
     """Generate the root sequence."""
     for key, value in root_muts.items():
         seq.seq = seq.seq[: int(key) - 1] + value["mut"] + seq.seq[int(key) :]
-    # SeqIO.write(seq, "root.fasta", "fasta")
     return seq
 
 
@@ -216,9 +215,7 @@ def process_and_reroot_lineages(
             first_node = path_list[0]
             remaining_nodes = " ".join(path_list[1:])
             # Construct the new path string carefully
-            new_path_parts = [first_node]
-            if additional_muts_list:  # Add mutations only if they exist
-                new_path_parts.append(",".join(additional_muts_list))
+            new_path_parts = [first_node, ",".join(additional_muts_list)]
             if remaining_nodes:  # Add remaining nodes only if they exist
                 new_path_parts.append(remaining_nodes)
             return " > ".join(new_path_parts)

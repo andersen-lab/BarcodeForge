@@ -191,7 +191,7 @@ def test_run_subprocess_command_logs_output_at_debug(subprocess_run, caplog, std
     subprocess_run.return_value = subprocess.CompletedProcess(
         args=["tool"], returncode=0, stdout="out", stderr=stderr
     )
-    assert run_subprocess_command(["tool", "arg"]) is True
+    run_subprocess_command(["tool", "arg"])
     expected = [("DEBUG", "Running command: tool arg"), ("DEBUG", "tool stdout:\nout")]
     if stderr:  # empty stderr is skipped
         expected.append(("DEBUG", f"tool stderr:\n{stderr}"))

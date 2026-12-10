@@ -2,7 +2,7 @@ import logging
 import os
 import shlex
 from pathlib import Path
-from typing import Annotated, assert_never
+from typing import Annotated
 
 import typer
 from rich.console import Console
@@ -229,30 +229,12 @@ def barcode(
     output_converted_tree_path = os.path.join(intermediate_dir, "converted_tree.nwk")
     usher_output_pb = os.path.join(intermediate_dir, "tree.pb")
 
-    match resolved_tree_format:
-        case TreeFormat.NEXUS:
-            log.debug(
-                f"Converting Nexus tree ({tree_path}) to Newick format at {output_converted_tree_path}..."
-            )
-            convert_nexus_to_newick(
-                input_file=tree_path,
-                output_file=output_converted_tree_path,
-                input_format=TreeFormat.NEXUS,
-            )
-            log.debug(f"Wrote the Newick tree to {output_converted_tree_path}")
-        case TreeFormat.NEWICK:
-            log.debug(
-                f"Processing Newick tree ({tree_path}) to {output_converted_tree_path}..."
-            )
-            convert_nexus_to_newick(
-                input_file=tree_path,
-                output_file=output_converted_tree_path,
-                input_format=TreeFormat.NEWICK,
-            )
-            log.debug(f"Wrote the Newick tree to {output_converted_tree_path}")
-        case _:
-            # ty reports an error here if a TreeFormat member has no case above.
-            assert_never(resolved_tree_format)
+    convert_nexus_to_newick(
+        input_file=tree_path,
+        output_file=output_converted_tree_path,
+        input_format=resolved_tree_format,
+    )
+    log.debug(f"Wrote the Newick tree to {output_converted_tree_path}")
 
     usher_cmd = ["usher"]
     if usher_args:
@@ -417,14 +399,9 @@ def extract_auspice_data(
         output_metadata_path=output_metadata_path,
         output_tree_path=output_tree_path,
         include_internal_nodes=include_internal_nodes,
-        attributes=list(attributes) if attributes else None,
+        attributes=attributes or None,
     )
 
 
-def main():
-    """Entry point for the CLI application."""
-    app()
-
-
 if __name__ == "__main__":
-    main()
+    app()
