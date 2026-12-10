@@ -26,4 +26,4 @@ Closes #
 
 - [ ] `ruff format .`, `ruff check .` and `ty check` pass
 - [ ] README updated if the CLI or behaviour changed
-- [ ] If releasing: version bumped in both `pyproject.toml` and `barcodeforge/__init__.py`
+- [ ] If releasing: version bumped in `barcodeforge/__init__.py` (`pyproject.toml` reads it from there)
