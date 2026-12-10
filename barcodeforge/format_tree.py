@@ -4,7 +4,11 @@ import re
 from pathlib import Path
 
 import dendropy
+import typer
+from dendropy.utility.error import DataParseError
 from ete4 import Tree
+
+from .utils import print_error
 
 
 def _remove_quotes_from_file(file_path: Path | str) -> None:
@@ -56,8 +60,10 @@ def convert_nexus_to_newick(
         reformat_tree (bool, optional): If True, reparse and rewrite the Newick file using ETE4
             to produce a cleaner string. Defaults to False.
     Raises:
+        typer.Abort: If the input file cannot be parsed in input_format (for example
+            a Newick file read as Nexus, or a file with no tree in it).
         OSError: If the input file cannot be read or the output file cannot be written.
-        ValueError: If the input_format is not supported by DendroPy.
+        NotImplementedError: If the input_format is not supported by DendroPy.
     Notes:
         - Taxon labels are case sensitive and underscores are preserved.
         - Internal node taxa are suppressed by default during conversion.
@@ -67,14 +73,24 @@ def convert_nexus_to_newick(
     output_file_path = Path(output_file)  # Use Path object for operations
     output_file_str = str(output_file_path)
 
-    tree = dendropy.Tree.get_from_path(
-        input_file_str,
-        input_format,
-        suppress_leaf_node_taxa=False,
-        suppress_internal_node_taxa=True,
-        case_sensitive_taxon_labels=True,
-        preserve_underscores=True,
-    )
+    try:
+        tree = dendropy.Tree.get_from_path(
+            input_file_str,
+            input_format,
+            suppress_leaf_node_taxa=False,
+            suppress_internal_node_taxa=True,
+            case_sensitive_taxon_labels=True,
+            preserve_underscores=True,
+        )
+    # dendropy reports some bad files without a DataParseError: a Nexus file with no
+    # trees raises ValueError ("No trees in data source"), and an empty Nexus file
+    # raises AttributeError.
+    except (DataParseError, ValueError, AttributeError) as e:
+        print_error(
+            f"Could not read '{input_file_str}' as a {input_format} tree. "
+            f"Check the file or --tree-format. Details: {e}"
+        )
+        raise typer.Abort() from e
     tree.write_to_path(output_file_str, schema="newick")
 
     if reformat_tree:

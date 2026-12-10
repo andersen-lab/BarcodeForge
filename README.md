@@ -55,6 +55,8 @@ Once installed, run the tool with:
 barcodeforge --help
 ```
 
+To enable tab completion for your shell, run `barcodeforge --install-completion` once and restart the shell.
+
 For example, to generate a barcode:
 
 ```
