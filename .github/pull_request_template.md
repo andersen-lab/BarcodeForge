@@ -14,7 +14,8 @@ Closes #
 ## Does this change the generated barcodes?
 
 - [ ] No
-- [ ] Yes: describe how, and update `barcodeforge/assets/RSVa-barcode.csv` so the end-to-end test in CI matches
+- [ ] Yes: describe how, and update `barcodeforge/assets/RSVa-barcode.csv` so the end-to-end test in CI matches. Run the `barcodeforge barcode` command from CI's "Run barcode generation test" step, then convert its Feather output:
+  `python -c 'import pandas as pd; pd.read_feather("RSVa-barcode.feather").set_index("index").rename_axis(None).to_csv("barcodeforge/assets/RSVa-barcode.csv")'`
 
 ## Testing
 
