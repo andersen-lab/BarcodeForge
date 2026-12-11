@@ -39,20 +39,48 @@ def files(tmp_path, monkeypatch):
     )
 
 
-def patch_pipeline(mocker):
-    """Replaces every step of `barcode` with a mock; returns them by name."""
-    names = (
-        "convert_nexus_to_newick",
-        "process_and_reroot_lineages",
-        "create_barcodes_from_lineage_paths",
-        "create_barcode_plot",
+# What matUtils extract writes, in its real formats (copied from a real run's
+# lineagePaths.txt and samplePaths.txt). lineage_C sits at the root, with no mutations.
+LINEAGE_PATHS = (
+    "clade\troot_id\tfrom_tree_root\n"
+    "lineageA\tnode_2\tA1T > C3G\n"
+    "lineageB\tnode_3\tA1T > G6A,T8C\n"
+    "lineage_C\tnode_1\t\n"
+)
+# The reference is a sample in the tree; reversing its path gives T1A and T7C.
+REFERENCE_IN_TREE = (
+    "seq1\tnode_1:A1T node_2:C3G \n"
+    "seq2\tnode_1:A1T node_2:C3G seq2:A13C \n"
+    "seq3\tnode_1:A1T node_3:G6A,T8C seq3:C15G \n"
+    "ref_genome_id\tnode_1:A1T,C7T \n"
+)
+# The reference isn't in the tree; the root inferred from the samples has G at 16.
+ROOT_INFERRED = (
+    "seq1\tnode_1:G16T seq1:A9C \n"
+    "seq2\tnode_1:G16T node_2:A13C \n"
+    "seq3\tnode_1:G16T node_3:C15G \n"
+)
+
+
+def fake_tools(mocker, lineage_paths=LINEAGE_PATHS, sample_paths=REFERENCE_IN_TREE):
+    """Stands in for faToVcf, usher and matUtils, which all run through
+    run_subprocess_command. matUtils extract writes its files, so every step after
+    it runs for real. Returns the mock."""
+
+    def run(cmd, error_message_prefix=""):
+        if cmd[:2] == ["matUtils", "extract"]:
+            Path(cmd[cmd.index("-C") + 1]).write_text(lineage_paths)
+            Path(cmd[cmd.index("-S") + 1]).write_text(sample_paths)
+            Path(cmd[cmd.index("-j") + 1]).write_text("{}")
+
+    return mocker.patch(
+        "barcodeforge.external_tools.run_subprocess_command", side_effect=run
     )
-    mocks = {name: mocker.patch(f"barcodeforge.cli.{name}") for name in names}
-    # faToVcf, usher and matUtils all run through this.
-    mocks["run_subprocess_command"] = mocker.patch(
-        "barcodeforge.external_tools.run_subprocess_command"
-    )
-    return mocks
+
+
+def read_barcode(path):
+    """The barcode as CSV, read the way Freyja reads it (and CI compares it)."""
+    return pd.read_feather(path).set_index("index").rename_axis(None).to_csv()
 
 
 @pytest.mark.parametrize(
@@ -88,35 +116,27 @@ def test_version_skipped_during_shell_completion(runner):
 
 
 @pytest.mark.parametrize(
-    "options, tree_format, threads, overlap, usher_args, prefix",
+    "options, threads, overlap, usher_args",
     [
-        ([], "newick", "8", "0.0", [], ""),
-        (["--tree-format", "nexus"], "nexus", "8", "0.0", [], ""),
+        ([], "8", "0.0", []),
         (
             ["--prefix", "MYPREFIX", "--usher-args", "-U -l", "--threads", "4"]
             + ["--matutils-overlap", "0.5"],
-            "newick",
             "4",
             "0.5",
             ["-U", "-l"],
-            "MYPREFIX",
         ),
     ],
 )
-def test_barcode_command_runs_each_step(
-    runner, files, mocker, options, tree_format, threads, overlap, usher_args, prefix
+def test_barcode_command_runs_each_tool(
+    runner, files, mocker, options, threads, overlap, usher_args
 ):
-    mocks = patch_pipeline(mocker)
+    tools = fake_tools(mocker)
     result = runner.invoke(app, BARCODE + options, catch_exceptions=False)
     assert result.exit_code == 0, result.output
 
     w = WORKDIR
-    mocks["convert_nexus_to_newick"].assert_called_once_with(
-        input_file="tree.nwk",
-        output_file=f"{w}/converted_tree.nwk",
-        input_format=tree_format,
-    )
-    commands = [c.args[0] for c in mocks["run_subprocess_command"].call_args_list]
+    commands = [c.args[0] for c in tools.call_args_list]
     assert commands == [
         ["faToVcf", "alignment.fasta", f"{w}/aligned.vcf"],
         ["usher", *usher_args, "-t", f"{w}/converted_tree.nwk", "-v"]
@@ -127,30 +147,85 @@ def test_barcode_command_runs_each_step(
         + ["-C", f"{w}/lineagePaths.txt", "-S", f"{w}/samplePaths.txt"]
         + ["-j", "auspice_tree.json", "-T", threads],
     ]
-    mocks["process_and_reroot_lineages"].assert_called_once_with(
-        sample_muts_path=f"{w}/samplePaths.txt",
-        reference_fasta_path="reference.fasta",
-        sequences_fasta_path="alignment.fasta",
-        input_lineage_paths_path=f"{w}/lineagePaths.txt",
-        output_additional_muts_path=f"{w}/additional_mutations.tsv",
-        output_rerooted_lineage_paths_path=f"{w}/rerooted_lineage_paths.txt",
+
+
+NEXUS_TREE = "#NEXUS\nBEGIN TREES;\n  TREE t1 = ((seq1,seq2),seq3);\nEND;\n"
+
+
+@pytest.mark.parametrize(
+    "tree, content, options",
+    [
+        ("tree.nwk", "((seq1,seq2),seq3);", []),
+        ("tree.nexus", NEXUS_TREE, []),
+        ("tree.txt", NEXUS_TREE, ["--tree-format", "nexus"]),
+    ],
+)
+def test_barcode_command_gives_usher_a_newick_tree(
+    runner, files, mocker, tree, content, options
+):
+    Path(tree).write_text(content)
+    tools = fake_tools(mocker)
+    result = runner.invoke(
+        app, [*BARCODE[:3], tree, BARCODE[4], *options], catch_exceptions=False
     )
-    base = f"{prefix}-barcode" if prefix else "barcode"
-    mocks["create_barcodes_from_lineage_paths"].assert_called_once_with(
-        input_file_path=f"{w}/rerooted_lineage_paths.txt",
-        output_file_path=f"{base}.feather",
-        prefix=prefix,
-    )
-    mocks["create_barcode_plot"].assert_called_once_with(
-        input_file_path=f"{base}.feather",
-        chunk_size=100,
-        output_file_path=f"{base}_plot.pdf",
-    )
+    assert result.exit_code == 0, result.output
+    usher = tools.call_args_list[1].args[0]
+    newick = Path(usher[usher.index("-t") + 1])
+    assert newick.read_text() == "((seq1,seq2),seq3);\n"
+
+
+@pytest.mark.parametrize(
+    "sample_paths, options, barcode_path, expected",
+    [
+        # T1A cancels A1T in lineageA and lineageB; every lineage gets T7C.
+        (
+            REFERENCE_IN_TREE,
+            [],
+            "barcode.feather",
+            (
+                ",T1A,C3G,G6A,T7C,T8C\n"
+                "lineageA,0.0,1.0,0.0,1.0,0.0\n"
+                "lineageB,0.0,0.0,1.0,1.0,1.0\n"
+                "lineage-C,1.0,0.0,0.0,1.0,0.0\n"
+            ),
+        ),
+        (
+            REFERENCE_IN_TREE,
+            ["--prefix", "RSVa"],
+            "RSVa-barcode.feather",
+            (
+                ",T1A,C3G,G6A,T7C,T8C\n"
+                "RSVa-lineageA,0.0,1.0,0.0,1.0,0.0\n"
+                "RSVa-lineageB,0.0,0.0,1.0,1.0,1.0\n"
+                "RSVa-lineage-C,1.0,0.0,0.0,1.0,0.0\n"
+            ),
+        ),
+        # Every lineage gets T16G.
+        (
+            ROOT_INFERRED,
+            [],
+            "barcode.feather",
+            (
+                ",A1T,C3G,G6A,T8C,T16G\n"
+                "lineageA,1.0,1.0,0.0,0.0,1.0\n"
+                "lineageB,1.0,0.0,1.0,1.0,1.0\n"
+                "lineage-C,0.0,0.0,0.0,0.0,1.0\n"
+            ),
+        ),
+    ],
+)
+def test_barcode_command_writes_barcode(
+    runner, files, mocker, sample_paths, options, barcode_path, expected
+):
+    fake_tools(mocker, sample_paths=sample_paths)
+    result = runner.invoke(app, BARCODE + options, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert read_barcode(barcode_path) == expected
+    assert Path(barcode_path.replace(".feather", "_plot.pdf")).stat().st_size > 0
 
 
 def test_barcode_command_output(runner, files, mocker):
-    mocks = patch_pipeline(mocker)
-    mocks["create_barcode_plot"].return_value = False  # nothing to plot
+    fake_tools(mocker)
     result = runner.invoke(
         app, ["--debug", *BARCODE, "--prefix", "RSVa"], catch_exceptions=False
     )
@@ -169,25 +244,60 @@ def test_barcode_command_output(runner, files, mocker):
         "[INFO] Step 6/7: Rerooting lineage paths",
         "[INFO] Step 7/7: Building barcodes and plot",
     ]
-    assert lines[-1] == "[INFO] Done. Wrote RSVa-barcode.feather, auspice_tree.json"
+    # Not the last line: matplotlib's warnings can follow it.
+    assert (
+        "[INFO] Done. Wrote RSVa-barcode.feather, RSVa-barcode_plot.pdf, "
+        "auspice_tree.json"
+    ) in lines
 
 
-def test_barcode_command_puts_reference_first(runner, files, mocker):
-    Path("alignment.fasta").write_text(
-        ">seq1\nAGCTAGCTAGCTAGCT\n>seq2\nAGCTAGCTAGCTCGCT\n>seq3\nAGCTAGCTAGCTAGGT"
+def test_barcode_command_without_mutations_skips_plot(runner, files, mocker):
+    fake_tools(
+        mocker,
+        lineage_paths="clade\troot_id\tfrom_tree_root\nlineageA\tnode_1\t\n",
+        sample_paths="ref_genome_id\t\n",
     )
-    mocks = patch_pipeline(mocker)
+    result = runner.invoke(app, BARCODE, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert read_barcode("barcode.feather") == '""\nlineageA\n'
+    assert not Path("barcode_plot.pdf").exists()
+    assert result.output.splitlines()[-1] == (
+        "[INFO] Done. Wrote barcode.feather, auspice_tree.json"
+    )
+
+
+@pytest.mark.parametrize(
+    "alignment",
+    [
+        # The reference isn't in the alignment.
+        ">seq1\nAGCTAGCTAGCTAGCT\n>seq2\nAGCTAGCTAGCTCGCT\n>seq3\nAGCTAGCTAGCTAGGT",
+        # The reference is in it twice, not first.
+        (
+            ">seq1\nAGCTAGCTAGCTAGCT\n>ref_genome_id\nAGCTAGCTAGCTAGCT\n"
+            ">seq2\nAGCTAGCTAGCTCGCT\n>ref_genome_id\nAGCTAGCTAGCTAGCT\n"
+            ">seq3\nAGCTAGCTAGCTAGGT"
+        ),
+    ],
+)
+def test_barcode_command_puts_reference_first(runner, files, mocker, alignment):
+    Path("alignment.fasta").write_text(alignment)
+    tools = fake_tools(mocker, sample_paths=ROOT_INFERRED)
     result = runner.invoke(app, BARCODE, catch_exceptions=False)
     assert result.exit_code == 0, result.output
 
-    # faToVcf and rerooting use the corrected copy, not the input.
+    # faToVcf gets a copy with the reference first, and only once.
     corrected = f"{WORKDIR}/alignment_with_reference.fasta"
-    faToVcf = mocks["run_subprocess_command"].call_args_list[0].args[0]
+    faToVcf = tools.call_args_list[0].args[0]
     assert faToVcf == ["faToVcf", corrected, f"{WORKDIR}/aligned.vcf"]
-    reroot = mocks["process_and_reroot_lineages"].call_args.kwargs
-    assert reroot["sequences_fasta_path"] == corrected
     ids = [r.id for r in SeqIO.parse(corrected, "fasta")]
     assert ids == ["ref_genome_id", "seq1", "seq2", "seq3"]
+    # The same barcode as with the reference first.
+    assert read_barcode("barcode.feather") == (
+        ",A1T,C3G,G6A,T8C,T16G\n"
+        "lineageA,1.0,1.0,0.0,0.0,1.0\n"
+        "lineageB,1.0,0.0,1.0,1.0,1.0\n"
+        "lineage-C,0.0,0.0,0.0,0.0,1.0\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -214,7 +324,7 @@ def test_barcode_command_rejects_bad_paths(runner, files, position, value, messa
 )
 def test_barcode_command_errors_exit_1(runner, files, mocker, tree, options, message):
     # Library errors exit 1 without "Aborted." (which typer.Abort printed).
-    mocker.patch("barcodeforge.external_tools.run_subprocess_command")
+    fake_tools(mocker)
     Path("tree.txt").write_text("(A,B);")
     result = runner.invoke(app, [*BARCODE[:3], tree, BARCODE[4], *options])
     assert result.exit_code == 1
