@@ -1,9 +1,6 @@
 import logging
 import os
 import re
-import shlex
-import signal
-import subprocess
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -179,66 +176,6 @@ def ensure_reference_is_first_in_alignment(
             f"alignment (faToVcf needs it first): {output_alignment_path}"
         )
     return output_alignment_path
-
-
-FAILED_OUTPUT_LINES = 20
-
-
-def run_subprocess_command(
-    cmd: list[str],
-    error_message_prefix: str = "Error executing command",
-) -> None:
-    """
-    Runs cmd, logging its output at DEBUG. If it fails without --debug, the error
-    shows the last lines of its stderr (or stdout).
-    Args:
-        cmd (list[str]): Command to run as a list of strings.
-        error_message_prefix (str): Prefix for error messages.
-    Raises:
-        typer.Exit: If the command fails or is not found.
-    """
-    log.debug(f"Running command: {shlex.join(cmd)}")
-
-    try:
-        process_result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-        if process_result.stdout:
-            log.debug(f"{cmd[0]} stdout:\n{process_result.stdout}")
-        if process_result.stderr:
-            log.debug(f"{cmd[0]} stderr:\n{process_result.stderr}")
-    except FileNotFoundError:
-        log.error(
-            f"{error_message_prefix}: {cmd[0]} command not found. Please ensure it is installed and in your PATH."
-        )
-        raise typer.Exit(1)
-    except PermissionError:
-        log.error(
-            f"{error_message_prefix}: {cmd[0]} is not executable. Please check its file permissions."
-        )
-        raise typer.Exit(1)
-    except subprocess.CalledProcessError as e:
-        if e.stdout:
-            log.debug(f"{cmd[0]} stdout:\n{e.stdout}")
-        if e.stderr:
-            log.debug(f"{cmd[0]} stderr:\n{e.stderr}")
-        if e.returncode < 0:
-            try:
-                status = f"was killed by {signal.Signals(-e.returncode).name}"
-            except ValueError:  # not in the enum, e.g. Linux real-time signals
-                status = f"was killed by signal {-e.returncode}"
-        else:
-            status = f"exited with status {e.returncode}"
-        message = f"{error_message_prefix}: {cmd[0]} {status}."
-        # The cause is usually at the end (tools print progress, then the error).
-        output = ((e.stderr or "").rstrip() or (e.stdout or "").rstrip()).splitlines()
-        if output and not log.isEnabledFor(logging.DEBUG):
-            message += " Its last output"
-            hidden = len(output) - FAILED_OUTPUT_LINES
-            if hidden > 0:
-                message += f" ({hidden} earlier lines not shown; --debug shows all)"
-            last_lines = output[-FAILED_OUTPUT_LINES:]
-            message += ":\n" + "\n".join(f"    {line}" for line in last_lines)
-        log.error(message)
-        raise typer.Exit(1)
 
 
 def sortFun(x: str) -> int:
