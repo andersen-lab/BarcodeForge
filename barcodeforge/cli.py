@@ -16,7 +16,7 @@ from .external_tools import (
     run_usher,
 )
 from .format_tree import TreeFormat, write_newick
-from .generate_barcodes import create_barcodes_from_lineage_paths
+from .generate_barcodes import build_barcode
 from .plot_barcode import create_barcode_plot
 from .ref_muts import process_and_reroot_lineages
 from .utils import ensure_reference_is_first_in_alignment, setup_logging
@@ -270,11 +270,13 @@ def barcode(
     barcode_path = f"{base_name}.feather"
     plot_output_path = f"{base_name}_plot.pdf"
 
-    create_barcodes_from_lineage_paths(
-        input_file_path=os.path.join(intermediate_dir, "rerooted_lineage_paths.txt"),
-        output_file_path=barcode_path,
+    barcode = build_barcode(
+        os.path.join(intermediate_dir, "rerooted_lineage_paths.txt"),
         prefix=clean_prefix,
     )
+    # Freyja reads the lineage names from the "index" column.
+    barcode.reset_index(names="index").to_feather(barcode_path)
+    log.debug(f"Wrote the barcode to {barcode_path}")
     plotted = create_barcode_plot(
         input_file_path=barcode_path,
         chunk_size=plot_chunk_size,
