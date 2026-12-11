@@ -236,8 +236,8 @@ def test_barcode_command_output(runner, files, mocker):
     assert lines[1].strip() == f"BarcodeForge {__version__}"
     assert any("Lineage prefix" in line and "RSVa" in line for line in lines)
     assert [line for line in lines if line.startswith("[INFO] Step ")] == [
-        "[INFO] Step 1/7: Calling variants from the alignment (faToVcf)",
-        "[INFO] Step 2/7: Preparing the tree",
+        "[INFO] Step 1/7: Preparing the tree",
+        "[INFO] Step 2/7: Calling variants from the alignment (faToVcf)",
         "[INFO] Step 3/7: Placing samples on the tree (usher)",
         "[INFO] Step 4/7: Annotating lineages on the tree (matUtils annotate)",
         "[INFO] Step 5/7: Extracting lineage paths (matUtils extract)",

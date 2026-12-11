@@ -9,7 +9,6 @@ from Bio import SeqIO
 from barcodeforge.utils import (
     ColorFormatter,
     ensure_reference_is_first_in_alignment,
-    resolve_tree_format,
     setup_logging,
     sortFun,
 )
@@ -29,7 +28,7 @@ def _logged(caplog):
 )
 def test_setup_logging(capsys, debug, expected):
     root = logging.getLogger()
-    # Stands in for the handler ete4 adds when it is imported.
+    # Stands in for a handler another library added.
     other = logging.StreamHandler()
     root.addHandler(other)
     try:
@@ -157,22 +156,3 @@ def test_ensure_reference_first_exits_on_bad_input(
 
 def test_sortFun():
     assert sortFun("A123B") == 123
-
-
-@pytest.mark.parametrize(
-    "path, specified, expected",
-    [
-        ("any.tree", "newick", "newick"),
-        ("any.tree", "Nexus", "nexus"),  # case-insensitive
-        ("test.nwk", None, "newick"),
-        ("test.newick", None, "newick"),
-        ("test.nexus", None, "nexus"),
-    ],
-)
-def test_resolve_tree_format(path, specified, expected):
-    assert resolve_tree_format(path, specified) == expected
-
-
-def test_resolve_tree_format_unknown_extension():
-    with pytest.raises(typer.Exit):
-        resolve_tree_format("test.txt", None)
