@@ -1,7 +1,8 @@
 """Runs the external tools in the `barcode` pipeline: faToVcf, usher and matUtils.
 
-Each function names the files it writes in `workdir` and returns their paths. If a
-tool fails, the run exits with its error (see `run_subprocess_command`).
+Each run_* function names the files it writes in `workdir` and returns their paths.
+If a tool fails, the run exits with its error (see `run_subprocess_command`).
+`ensure_reference_is_first_in_alignment` prepares faToVcf's input.
 """
 
 import logging
@@ -11,6 +12,7 @@ import signal
 import subprocess
 
 import typer
+from Bio import SeqIO
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +74,81 @@ def run_subprocess_command(
             message += ":\n" + "\n".join(f"    {line}" for line in last_lines)
         log.error(message)
         raise typer.Exit(1)
+
+
+def ensure_reference_is_first_in_alignment(
+    reference_genome_path: str,
+    alignment_path: str,
+    output_alignment_path: str,
+) -> str:
+    """
+    Ensures the reference genome is the first sequence in the alignment.
+
+    faToVcf treats the first sequence in the alignment as the reference. If the
+    reference genome is not already the first sequence, a corrected alignment is
+    written to ``output_alignment_path`` with the reference genome prepended (and
+    any existing record sharing the reference id removed to avoid duplicates), and
+    that path is returned. If the reference is already first, the original
+    alignment path is returned unchanged.
+
+    Args:
+        reference_genome_path (str): Path to the reference genome FASTA file.
+        alignment_path (str): Path to the alignment FASTA file.
+        output_alignment_path (str): Path to write the corrected alignment to if
+            the reference genome needs to be added.
+    Returns:
+        str: Path to the alignment to use downstream (the original path if no
+            change was needed, otherwise ``output_alignment_path``).
+    Raises:
+        typer.Exit: If the alignment is empty, or the reference genome length
+            does not match the aligned sequence length.
+    """
+    try:
+        ref = SeqIO.read(reference_genome_path, "fasta")
+    except ValueError as e:
+        # SeqIO.read raises ValueError if the file has zero or more than one record.
+        log.error(
+            f"Reference genome '{reference_genome_path}' must contain exactly one "
+            f"sequence ({e})."
+        )
+        raise typer.Exit(1)
+    records = list(SeqIO.parse(alignment_path, "fasta"))
+
+    if not records:
+        log.error(f"Alignment file '{alignment_path}' contains no sequences.")
+        raise typer.Exit(1)
+
+    if records[0].id == ref.id:
+        log.debug(
+            f"Reference genome '{ref.id}' is already the first sequence in the alignment."
+        )
+        return alignment_path
+
+    alignment_width = len(records[0].seq)
+    if len(ref.seq) != alignment_width:
+        log.error(
+            f"Cannot add the reference genome '{ref.id}' to the alignment: its length "
+            f"({len(ref.seq)}) does not match the aligned sequence length "
+            f"({alignment_width}). faToVcf requires all sequences to be the same length. "
+            f"Please provide a reference that is aligned to the same coordinates as the alignment."
+        )
+        raise typer.Exit(1)
+
+    # A record with the reference's id is dropped, so the id isn't there twice.
+    others = [rec for rec in records if rec.id != ref.id]
+    SeqIO.write([ref] + others, output_alignment_path, "fasta")
+    if len(others) < len(records):
+        log.warning(
+            f"Moved '{ref.id}' to the start of a copy of the alignment (faToVcf "
+            "needs it first), with its sequence taken from the reference genome "
+            f"file: {output_alignment_path}"
+        )
+    else:
+        log.info(
+            "Added the reference genome as the first sequence of a copy of the "
+            f"alignment (faToVcf needs it first): {output_alignment_path}"
+        )
+    return output_alignment_path
 
 
 def run_fatovcf(alignment_path: str, workdir: str) -> str:
