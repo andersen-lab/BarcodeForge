@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 import Bio.Phylo
@@ -118,17 +119,16 @@ def process_auspice_json(
             raise typer.Exit(1)
 
     if output_metadata_path:
-        records = []
+        json_root = tree_json_data
+        # v2 JSONs keep the tree under "tree", as in json_to_tree.
+        if "meta" in json_root and "tree" in json_root:
+            json_root = json_root["tree"]
         attributes_to_export = attributes if attributes else []
 
         if not attributes_to_export:  # If attributes list is empty or None, auto-detect
             attrs_set = set()
-            if hasattr(tree.root, "attr"):  # v1 style
-                attrs_set.update(tree.root.attr.keys())
-            if hasattr(tree.root, "node_attrs"):  # v2 style
-                attrs_set.update(tree.root.node_attrs.keys())
-            if hasattr(tree.root, "branch_attrs"):  # v2 style, branch_attrs is optional
-                attrs_set.update(getattr(tree.root, "branch_attrs", {}).keys())
+            for key in ("attr", "node_attrs", "branch_attrs"):  # v1, v2, v2
+                attrs_set.update(json_root.get(key, {}).keys())
 
             if not attrs_set:
                 log.warning(
@@ -138,49 +138,17 @@ def process_auspice_json(
                 )
             attributes_to_export = sorted(attrs_set)
 
-        for node_obj in (
-            tree.find_clades()
-        ):  # Renamed 'node' to 'node_obj' to avoid conflict with 'node' module
-            if node_obj.is_terminal() or include_internal_nodes:
-                record = {"name": node_obj.name}
-                for attr_name in attributes_to_export:
-                    value = None
-                    # Check v2 style locations first
-                    if (
-                        hasattr(node_obj, "node_attrs")
-                        and attr_name in node_obj.node_attrs
-                    ):
-                        value = node_obj.node_attrs[attr_name]
-                    elif (
-                        hasattr(node_obj, "branch_attrs")
-                        and attr_name in node_obj.branch_attrs
-                    ):
-                        value = node_obj.branch_attrs[attr_name]
-                    # Check v1 style location
-                    elif hasattr(node_obj, "attr") and attr_name in node_obj.attr:
-                        value = node_obj.attr[attr_name]
-                    # Fallback: check if it's a direct attribute of the node object
-                    elif hasattr(node_obj, attr_name):
-                        potential_value = getattr(node_obj, attr_name)
-                        if not callable(potential_value) and not isinstance(
-                            potential_value,
-                            (Bio.Phylo.BaseTree.Clade, Bio.Phylo.BaseTree.TreeElement),
-                        ):
-                            if (
-                                isinstance(potential_value, list)
-                                and attr_name == "clades"
-                            ):
-                                pass
-                            else:
-                                value = potential_value
-
-                    if isinstance(value, dict) and "value" in value:
-                        value = value["value"]
-
-                    if isinstance(value, list):
-                        value = ";".join(map(str, value))
-                    record[attr_name] = value
-                records.append(record)
+        records = []
+        for node in _nodes(json_root):
+            if node.get("children") and not include_internal_nodes:
+                continue
+            # v1 JSONs name nodes with "strain".
+            name = node.get("name")
+            record = {"name": node.get("strain") if name is None else name}
+            for attr_name in attributes_to_export:
+                if attr_name != "name":
+                    record[attr_name] = _attribute(node, attr_name)
+            records.append(record)
 
         if records:
             df = pd.DataFrame(records)
@@ -215,3 +183,26 @@ def process_auspice_json(
         # This case should be handled by the CLI command to require at least one output.
         # However, a warning here is fine if called directly.
         log.warning("No output requested. Use --output-tree and/or --output-metadata.")
+
+
+def _nodes(node: dict) -> Iterator[dict]:
+    """A JSON tree node and all of its descendants, parents first."""
+    yield node
+    for child in node.get("children", []):
+        yield from _nodes(child)
+
+
+def _attribute(node: dict, name: str) -> Any:
+    """The value of attribute `name` on a JSON tree node, or None.
+
+    Looks in node_attrs and branch_attrs (v2), then attr (v1), then the node itself.
+    Unwraps {"value": ...} and joins lists with ";".
+    """
+    places = [node.get(key, {}) for key in ("node_attrs", "branch_attrs", "attr")]
+    places.append({k: v for k, v in node.items() if k != "children"})
+    value = next((attrs[name] for attrs in places if name in attrs), None)
+    if isinstance(value, dict) and "value" in value:
+        value = value["value"]
+    if isinstance(value, list):
+        value = ";".join(map(str, value))
+    return value
