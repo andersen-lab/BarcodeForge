@@ -1,83 +1,53 @@
-"""Converts a nexus file to a newick file."""
+"""Writes a Newick or Nexus tree file as the plain Newick that usher reads."""
 
 import logging
+import os
 import re
+from enum import StrEnum
 from pathlib import Path
 
 import dendropy
 import typer
 from dendropy.utility.error import DataParseError
-from ete4 import Tree
 
 log = logging.getLogger(__name__)
 
 
-def _remove_quotes_from_file(file_path: Path | str) -> None:
-    """
-    Remove all single and double quotes from the contents of a file.
-    This function reads the entire contents of the file located at the given
-    path, strips out every instance of single quotes (') and double quotes (")
-    using a regular expression, and writes the cleaned text back to the same
-    file.
-    Args:
-        file_path (Path or str): Path to the target file, provided either
-            as a pathlib.Path object or a string representing the filesystem path.
-    Raises:
-        FileNotFoundError: If the specified file does not exist.
-        OSError: If an error occurs while opening, reading, or writing the file.
-    Returns:
-        None
+class TreeFormat(StrEnum):
+    """Tree file formats accepted by `--tree-format`.
+
+    Members are plain strings ("newick", "nexus"), so they can be passed straight to
+    dendropy and compared with string literals.
     """
 
-    path = Path(file_path)  # Ensure it's a Path object
-
-    with path.open("r") as f:
-        content = f.read()
-
-    # Regex matching ' or "
-    pattern = re.compile(r"['\"]")
-    modified_content = pattern.sub("", content)
-
-    with path.open("w") as f:
-        f.write(modified_content)
+    NEWICK = "newick"
+    NEXUS = "nexus"
 
 
-def convert_nexus_to_newick(
-    input_file: Path | str,
-    output_file: Path | str,
-    input_format: str = "nexus",
-    reformat_tree: bool = False,
-):
+EXTENSIONS = {
+    ".nwk": TreeFormat.NEWICK,
+    ".newick": TreeFormat.NEWICK,
+    ".nexus": TreeFormat.NEXUS,
+}
+
+
+def write_newick(
+    tree_path: Path | str, output_path: Path | str, tree_format: str | None = None
+) -> None:
+    """Writes the tree at `tree_path` to `output_path` as Newick, with no quotes.
+
+    The format is `tree_format` (case-insensitive), or else comes from the extension:
+    .nwk and .newick are Newick, .nexus is Nexus. Internal node labels are dropped;
+    leaf labels keep their case and underscores.
+
+    Exits if the extension is unknown and no format is given, or if the file can't
+    be read as a tree in that format.
     """
-    Convert a phylogenetic tree file from Nexus to Newick format.
-    This function reads a tree in the specified input_format (default 'nexus')
-    using DendroPy, writes it in Newick format to output_file, and optionally
-    reformats the Newick string using ETE4 for cleaner output. Finally, it
-    removes any quotes from the taxa labels in the resulting file.
-    Args:
-        input_file (Path or str): Path to the input tree file.
-        output_file (Path or str): Path where the Newick-formatted tree will be written.
-        input_format (str, optional): Format of the input tree (e.g., 'nexus', 'newick'). Defaults to 'nexus'.
-        reformat_tree (bool, optional): If True, reparse and rewrite the Newick file using ETE4
-            to produce a cleaner string. Defaults to False.
-    Raises:
-        typer.Exit: If the input file cannot be parsed in input_format (for example
-            a Newick file read as Nexus, or a file with no tree in it).
-        OSError: If the input file cannot be read or the output file cannot be written.
-        NotImplementedError: If the input_format is not supported by DendroPy.
-    Notes:
-        - Taxon labels are case sensitive and underscores are preserved.
-        - Internal node taxa are suppressed by default during conversion.
-        - Any double quotes around taxon labels are removed in the final output.
-    """
-    input_file_str = str(input_file)
-    output_file_path = Path(output_file)  # Use Path object for operations
-    output_file_str = str(output_file_path)
-
+    tree_format = _resolve_format(str(tree_path), tree_format)
     try:
         tree = dendropy.Tree.get_from_path(
-            input_file_str,
-            input_format,
+            str(tree_path),
+            tree_format,
             suppress_leaf_node_taxa=False,
             suppress_internal_node_taxa=True,
             case_sensitive_taxon_labels=True,
@@ -88,27 +58,28 @@ def convert_nexus_to_newick(
     # raises AttributeError.
     except (DataParseError, ValueError, AttributeError) as e:
         log.error(
-            f"Could not read '{input_file_str}' as a {input_format} tree. "
+            f"Could not read '{tree_path}' as a {tree_format} tree. "
             f"Check the file or --tree-format. Details: {e}"
         )
         raise typer.Exit(1) from e
-    tree.write_to_path(output_file_str, schema="newick")
+    # dendropy quotes labels that contain underscores; usher wants them bare.
+    newick = re.sub(r"['\"]", "", tree.as_string(schema="newick"))
+    Path(output_path).write_text(newick)
 
-    if reformat_tree:
-        # ETE4 can sometimes produce a cleaner Newick string
-        tree_string_from_file = ""
-        with open(output_file_str, "r") as handle:
-            for line in handle:
-                l = line.strip()
-                if "(" in l:
-                    tree_string_start = l.index("(")
-                    tree_string_from_file = l[tree_string_start:]
-                    break  # Assuming the tree is on one line or the first line with '('
 
-        if tree_string_from_file:
-            t = Tree(tree_string_from_file)
-            t.write(
-                parser=0, outfile=output_file_str
-            )  # format=0 is a flexible Newick format
-
-    _remove_quotes_from_file(output_file_path)
+def _resolve_format(tree_path: str, tree_format: str | None) -> TreeFormat:
+    if tree_format:
+        resolved = TreeFormat(tree_format.lower())
+    else:
+        _, ext = os.path.splitext(tree_path)
+        if ext.lower() not in EXTENSIONS:
+            log.error(
+                f"Unknown tree format for file '{tree_path}'. Extension '{ext}' is not recognized."
+            )
+            log.error(
+                "Please specify the format using --tree-format ('newick' or 'nexus')."
+            )
+            raise typer.Exit(1)
+        resolved = EXTENSIONS[ext.lower()]
+    log.debug(f"Resolved tree format for '{tree_path}': {resolved}")
+    return resolved

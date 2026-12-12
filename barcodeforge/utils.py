@@ -4,7 +4,6 @@ import re
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
-from enum import StrEnum
 
 import typer
 from Bio import SeqIO
@@ -27,7 +26,7 @@ def setup_logging(debug: bool) -> Generator[None]:
     """Logs `[LEVEL] message` to stdout inside the `with` block: BarcodeForge from
     INFO (DEBUG with --debug), other libraries from WARNING.
 
-    Replaces the root handlers because ete4 adds one on import, which would print
+    Replaces the root handlers, so a handler another library added can't print
     everything twice. Restores them on exit, so none is left on a closed stream.
     """
     root = logging.getLogger()
@@ -55,52 +54,6 @@ def setup_logging(debug: bool) -> Generator[None]:
             root.addHandler(h)
         root.setLevel(old_root_level)
         package.setLevel(old_package_level)
-
-
-class TreeFormat(StrEnum):
-    """Tree file formats accepted by `--tree-format`.
-
-    Members are plain strings ("newick", "nexus"), so they can be passed straight to
-    dendropy and compared with string literals.
-    """
-
-    NEWICK = "newick"
-    NEXUS = "nexus"
-
-
-def resolve_tree_format(tree_path: str, specified_format: str | None) -> TreeFormat:
-    """
-    Resolves the format of a phylogenetic tree file based on its extension or specified_format.
-    Args:
-        tree_path (str): Path to the tree file.
-        specified_format (str | None): User-specified format ('newick' or 'nexus').
-    Returns:
-        TreeFormat: Resolved format (TreeFormat.NEWICK or TreeFormat.NEXUS).
-    Raises:
-        typer.Exit: If the format cannot be determined and no format is specified.
-        ValueError: If specified_format is not a TreeFormat value.
-    """
-    if specified_format:
-        # Case-insensitive, like the --tree-format option.
-        resolved_format = TreeFormat(specified_format.lower())
-    else:
-        _, ext = os.path.splitext(tree_path)
-        ext_lower = ext.lower()
-        if ext_lower in [".nwk", ".newick"]:
-            resolved_format = TreeFormat.NEWICK
-        elif ext_lower == ".nexus":
-            resolved_format = TreeFormat.NEXUS
-        else:
-            log.error(
-                f"Unknown tree format for file '{tree_path}'. Extension '{ext}' is not recognized."
-            )
-            log.error(
-                "Please specify the format using --tree-format ('newick' or 'nexus')."
-            )
-            raise typer.Exit(1)
-
-    log.debug(f"Resolved tree format for '{tree_path}': {resolved_format}")
-    return resolved_format
 
 
 def ensure_reference_is_first_in_alignment(

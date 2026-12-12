@@ -1,7 +1,7 @@
 import pytest
 import typer
 
-from barcodeforge.format_tree import _remove_quotes_from_file, convert_nexus_to_newick
+from barcodeforge.format_tree import write_newick
 
 NEXUS = """#NEXUS
 BEGIN TAXA;
@@ -20,25 +20,39 @@ NEWICK = "(A:0.1,(B:0.2,C:0.3):0.4);"
 
 
 @pytest.mark.parametrize(
-    "content, input_format, expected",
-    [(NEXUS, "nexus", "(A,(B,C));\n"), (NEWICK, "newick", NEWICK + "\n")],
+    "name, content, tree_format, expected",
+    [
+        ("in.tree", NEXUS, "nexus", "(A,(B,C));\n"),
+        ("in.tree", NEXUS, "Nexus", "(A,(B,C));\n"),  # case-insensitive
+        ("in.tree", NEWICK, "newick", NEWICK + "\n"),
+        # No format given: it comes from the extension.
+        ("in.nexus", NEXUS, None, "(A,(B,C));\n"),
+        ("in.nwk", NEWICK, None, NEWICK + "\n"),
+        ("in.NEWICK", NEWICK, None, NEWICK + "\n"),
+        # dendropy quotes labels with underscores; the output has no quotes.
+        ("in.nwk", "(seq_1,'seq 2');", None, "(seq_1,seq_2);\n"),
+    ],
 )
-@pytest.mark.parametrize("reformat_tree", [False, True])
-def test_convert_nexus_to_newick(
-    tmp_path, content, input_format, expected, reformat_tree
-):
-    tree = tmp_path / "in.tree"
+def test_write_newick(tmp_path, name, content, tree_format, expected):
+    tree = tmp_path / name
     tree.write_text(content)
     out = tmp_path / "out.nwk"
-    convert_nexus_to_newick(
-        tree, out, input_format=input_format, reformat_tree=reformat_tree
-    )
+    write_newick(tree, out, tree_format)
     assert out.read_text() == expected
+
+
+def test_unknown_extension_exits(tmp_path, caplog):
+    tree = tmp_path / "tree.txt"
+    tree.write_text(NEWICK)
+    with pytest.raises(typer.Exit):
+        write_newick(tree, tmp_path / "out.nwk")
+    assert "Extension '.txt' is not recognized" in caplog.text
+    assert not (tmp_path / "out.nwk").exists()
 
 
 def test_input_file_not_found(tmp_path):
     with pytest.raises(FileNotFoundError):
-        convert_nexus_to_newick(tmp_path / "missing.nexus", tmp_path / "out.nwk")
+        write_newick(tmp_path / "missing.nexus", tmp_path / "out.nwk")
 
 
 @pytest.mark.parametrize(
@@ -60,22 +74,5 @@ def test_wrong_input_format_aborts_with_message(tmp_path, content, read_as, capl
     tree_file = tmp_path / "tree.txt"
     tree_file.write_text(content)
     with pytest.raises(typer.Exit):
-        convert_nexus_to_newick(tree_file, tmp_path / "out.nwk", input_format=read_as)
+        write_newick(tree_file, tmp_path / "out.nwk", read_as)
     assert f"as a {read_as} tree" in caplog.text
-
-
-@pytest.mark.parametrize(
-    "content, expected",
-    [
-        ("A'B\"C'D\"E", "ABCDE"),
-        ("\"'ABC'\"", "ABC"),
-        ("\"''\"'", ""),
-        ("ABC", "ABC"),
-        ("", ""),
-    ],
-)
-def test_remove_quotes_from_file(tmp_path, content, expected):
-    path = tmp_path / "tree.nwk"
-    path.write_text(content)
-    _remove_quotes_from_file(path)
-    assert path.read_text() == expected

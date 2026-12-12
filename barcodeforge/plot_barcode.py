@@ -15,8 +15,7 @@ def create_barcode_visualization(
     Generates and saves an optimized seaborn plot from a long-format barcode DataFrame.
     Returns False, writing nothing, if there is nothing to plot.
     """
-    # Imported here: matplotlib's first-run INFO message would otherwise be printed
-    # by ete4's import-time logging setup. Also keeps `--help` fast.
+    # Imported here, so `--help` stays fast.
     import matplotlib.pyplot as plt
     import seaborn as sns
     from matplotlib.colors import ListedColormap

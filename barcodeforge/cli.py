@@ -15,16 +15,11 @@ from .external_tools import (
     run_matutils_extract,
     run_usher,
 )
-from .format_tree import convert_nexus_to_newick
+from .format_tree import TreeFormat, write_newick
 from .generate_barcodes import create_barcodes_from_lineage_paths
 from .plot_barcode import create_barcode_plot
 from .ref_muts import process_and_reroot_lineages
-from .utils import (
-    TreeFormat,
-    ensure_reference_is_first_in_alignment,
-    resolve_tree_format,
-    setup_logging,
-)
+from .utils import ensure_reference_is_first_in_alignment, setup_logging
 
 # Not __name__, which is "__main__" under `python -m barcodeforge.cli`.
 log = logging.getLogger("barcodeforge.cli")
@@ -211,13 +206,16 @@ def barcode(
     # Show paths as written: "[...]" would otherwise be read as Rich markup.
     Console(markup=False, emoji=False).print(inputs)
 
-    resolved_tree_format = resolve_tree_format(tree_path, tree_format)
-
     os.makedirs(intermediate_dir, exist_ok=True)
     log.info(f"Intermediate files go in {intermediate_dir}/")
 
-    log_step(1, "Calling variants from the alignment (faToVcf)")
+    # First, so a bad tree fails before faToVcf runs.
+    log_step(1, "Preparing the tree")
+    newick_path = os.path.join(intermediate_dir, "converted_tree.nwk")
+    write_newick(tree_path, newick_path, tree_format)
+    log.debug(f"Wrote the Newick tree to {newick_path}")
 
+    log_step(2, "Calling variants from the alignment (faToVcf)")
     # faToVcf takes the first sequence as the reference.
     alignment_path = ensure_reference_is_first_in_alignment(
         reference_genome_path,
@@ -226,15 +224,6 @@ def barcode(
     )
 
     vcf_path = run_fatovcf(alignment_path, workdir=intermediate_dir)
-
-    log_step(2, "Preparing the tree")
-    newick_path = os.path.join(intermediate_dir, "converted_tree.nwk")
-    convert_nexus_to_newick(
-        input_file=tree_path,
-        output_file=newick_path,
-        input_format=resolved_tree_format,
-    )
-    log.debug(f"Wrote the Newick tree to {newick_path}")
 
     log_step(3, "Placing samples on the tree (usher)")
     tree_pb_path = run_usher(
