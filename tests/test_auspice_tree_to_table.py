@@ -59,3 +59,55 @@ def test_process_auspice_json_bad_input(tmp_path, caplog, content, message):
             attributes=None,
         )
     assert message in caplog.text
+
+
+V1 = {
+    "strain": "root",
+    "attr": {"div": 0.0, "country": "USA"},
+    "children": [
+        {"strain": "A", "attr": {"div": 0.1, "country": "USA", "hosts": ["a", "b"]}},
+        {"strain": "B", "attr": {"div": 0.2}, "branch_attrs": {"labels": "x"}},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "tree, attributes, include_internal_nodes, expected",
+    [
+        # v1: names from "strain", attributes from "attr"; lists are joined.
+        (
+            V1,
+            ["country", "hosts", "name"],
+            False,
+            "name\tcountry\thosts\nA\tUSA\ta;b\nB\t\t\n",
+        ),
+        # branch_attrs, and keys on the node itself.
+        (
+            V1,
+            ["labels", "strain"],
+            True,
+            "name\tlabels\tstrain\nroot\t\troot\nA\t\tA\nB\tx\tB\n",
+        ),
+        # Only what the JSON holds: branch lengths computed from div aren't found.
+        (
+            AUSPICE,
+            ["div", "branch_length"],
+            False,
+            "name\tdiv\tbranch_length\nA\t0.1\t\nB\t0.2\t\n",
+        ),
+    ],
+)
+def test_process_auspice_json_attributes(
+    tmp_path, tree, attributes, include_internal_nodes, expected
+):
+    json_path = tmp_path / "tree.json"
+    json_path.write_text(json.dumps(tree))
+    meta_out = tmp_path / "meta.tsv"
+    process_auspice_json(
+        tree_json_path=str(json_path),
+        output_metadata_path=str(meta_out),
+        output_tree_path=None,
+        include_internal_nodes=include_internal_nodes,
+        attributes=attributes,
+    )
+    assert meta_out.read_text() == expected
