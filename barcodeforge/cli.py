@@ -18,7 +18,7 @@ from .external_tools import (
 from .format_tree import TreeFormat, write_newick
 from .generate_barcodes import build_barcode
 from .plot_barcode import plot_barcode
-from .ref_muts import process_and_reroot_lineages
+from .ref_muts import root_mutations
 from .utils import ensure_reference_is_first_in_alignment, setup_logging
 
 # Not __name__, which is "__main__" under `python -m barcodeforge.cli`.
@@ -251,19 +251,8 @@ def barcode(
         auspice_json_path=auspice_json_path,
     )
 
-    log_step(6, "Rerooting lineage paths")
-    process_and_reroot_lineages(
-        sample_muts_path=sample_paths_path,
-        reference_fasta_path=reference_genome_path,
-        sequences_fasta_path=alignment_path,
-        input_lineage_paths_path=lineage_paths_path,
-        output_additional_muts_path=os.path.join(
-            intermediate_dir, "additional_mutations.tsv"
-        ),
-        output_rerooted_lineage_paths_path=os.path.join(
-            intermediate_dir, "rerooted_lineage_paths.txt"
-        ),
-    )
+    log_step(6, "Finding mutations between the reference and the tree's root")
+    root_muts = root_mutations(sample_paths_path, reference_genome_path, alignment_path)
 
     log_step(7, "Building barcodes and plot")
     base_name = f"{clean_prefix}-barcode" if clean_prefix else "barcode"
@@ -271,8 +260,7 @@ def barcode(
     plot_output_path = f"{base_name}_plot.pdf"
 
     barcode = build_barcode(
-        os.path.join(intermediate_dir, "rerooted_lineage_paths.txt"),
-        prefix=clean_prefix,
+        lineage_paths_path, extra_mutations=root_muts, prefix=clean_prefix
     )
     # Freyja reads the lineage names from the "index" column.
     barcode.reset_index(names="index").to_feather(barcode_path)

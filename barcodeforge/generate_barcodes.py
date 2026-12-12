@@ -4,6 +4,7 @@
 
 import logging
 import re
+from collections.abc import Sequence
 
 import pandas as pd
 import typer
@@ -218,8 +219,11 @@ def _check_mutation_chain(df_barcodes: pd.DataFrame) -> pd.DataFrame:
     return df_barcodes
 
 
-def build_barcode(lineage_paths_path: str, prefix: str = "") -> pd.DataFrame:
-    """Builds the barcode from a `matUtils extract -C` lineage paths file.
+def build_barcode(
+    lineage_paths_path: str, extra_mutations: Sequence[str] = (), prefix: str = ""
+) -> pd.DataFrame:
+    """Builds the barcode from a `matUtils extract -C` lineage paths file, with
+    `extra_mutations` (such as ["T1A"]) added to every lineage's path.
 
     Returns one row per lineage and one column per mutation, sorted by position. A
     value is 1 if the lineage has the mutation, else 0. Rows are named
@@ -231,6 +235,11 @@ def build_barcode(lineage_paths_path: str, prefix: str = "") -> pd.DataFrame:
     """
     log.debug(f"Reading lineage paths from: {lineage_paths_path}")
     df = _parse_tree_paths(pd.read_csv(lineage_paths_path, sep="\t"))
+    if extra_mutations:
+        # The reference-to-root mutations happen before the tree's own, so they go
+        # first. (The barcode would be the same anywhere: it counts mutations.)
+        group = ",".join(extra_mutations)
+        df["from_tree_root"] = df["from_tree_root"].apply(lambda path: [group] + path)
     df_barcodes = _convert_to_barcodes(df)
     if prefix:
         df_barcodes.index = [prefix + "-" + str(i) for i in df_barcodes.index]

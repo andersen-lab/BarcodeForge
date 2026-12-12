@@ -94,12 +94,6 @@ def _derive_root_sequence(root_seqs):
     return consensus_root
 
 
-def _parse_tree_paths(df):
-    df = df.set_index("clade")
-    df["from_tree_root"] = df["from_tree_root"].apply(lambda x: x.split(" "))
-    return df
-
-
 def _sanitize_mutation_data(mutations):
     tmp_mutations = {}
     for i in mutations:
@@ -113,20 +107,22 @@ def _sanitize_mutation_data(mutations):
     return tmp_mutations
 
 
-def process_and_reroot_lineages(
-    sample_muts_path: str,
-    reference_fasta_path: str,
-    sequences_fasta_path: str,
-    input_lineage_paths_path: str,
-    output_additional_muts_path: str,
-    output_rerooted_lineage_paths_path: str,
-):
+def root_mutations(
+    sample_paths_path: str, reference_fasta_path: str, alignment_path: str
+) -> list[str]:
+    """Finds the SNPs between the reference and the tree's root, such as ["T1A"]
+    (reference base, position, root base). Every lineage's path from the root needs
+    them to be a path from the reference.
+
+    If the reference is a sample in `sample_paths_path` (`matUtils extract -S`), the
+    root comes from reversing its path. Otherwise the root is the consensus of the
+    samples' sequences in the alignment, each with its path reversed. Indels, and
+    positions where either base is N, are left out.
+
+    Exits if the root has to be inferred and no sample is in the alignment.
     """
-    Processes mutation data, identifies additional mutations relative to a reference or
-    a generated root, and updates lineage path files.
-    """
-    sample_muts_df = _load_sample_mutations(sample_muts_path)
-    seqs = SeqIO.to_dict(SeqIO.parse(sequences_fasta_path, "fasta"))
+    sample_muts_df = _load_sample_mutations(sample_paths_path)
+    seqs = SeqIO.to_dict(SeqIO.parse(alignment_path, "fasta"))
     ref = SeqIO.read(reference_fasta_path, "fasta")
 
     sample_ids = set(sample_muts_df["sample"])
@@ -140,16 +136,16 @@ def process_and_reroot_lineages(
     # if reference in the sample mutations file, use that as the root
     if sample_muts_df[sample_muts_df["sample"] == ref.id].shape[0] > 0:
         log.debug(f"Reference {ref.id} is present in sample mutations file.")
-        additional_muts = _reverse_mutations_to_root(
+        reversed_muts = _reverse_mutations_to_root(
             _extract_mutations(
                 sample_muts_df[sample_muts_df["sample"] == ref.id].iloc[0]
             )
         )
-        # change base key to ref and mut key to root
-        for i in additional_muts:
-            additional_muts[i]["ref"] = additional_muts[i].pop("base")
-            additional_muts[i]["root"] = additional_muts[i].pop("mut")
-
+        # "base" is the reference's base and "mut" the root's.
+        additional_muts = {
+            pos: {"ref": m["base"], "root": m["mut"]}
+            for pos, m in reversed_muts.items()
+        }
         log.debug(
             f"Additional mutations derived from reference {ref.id}: {additional_muts}"
         )
@@ -180,49 +176,12 @@ def process_and_reroot_lineages(
         additional_muts = _compare_sequences(ref, root)
 
     additional_muts = _sanitize_mutation_data(additional_muts)
-    # convert to dataframe and save as csv
-    df = pd.DataFrame.from_dict(additional_muts, orient="index")
-    df.to_csv(output_additional_muts_path, sep="\t", index_label="position")
-    log.debug(f"Additional mutations saved to {output_additional_muts_path}")
-
-    lineage_paths_df = _parse_tree_paths(
-        pd.read_csv(input_lineage_paths_path, sep="\t").fillna("")
-    )
-    # append additional mutations to the begining from_tree_root column list
-    additional_muts_list = []
-    for i in additional_muts:
-        additional_muts_list.append(
-            str(additional_muts[i]["ref"] + str(i) + additional_muts[i]["root"])
-        )
-
-    if not additional_muts_list:
-        log.warning("No additional mutations found to add to lineage paths.")
-        # If no additional mutations, write the original lineage paths content or handle as needed
-        # For now, let's just save the parsed (and potentially slightly reformatted) df
-        lineage_paths_df["from_tree_root"] = lineage_paths_df["from_tree_root"].apply(
-            lambda x: " ".join(x)
+    mutations = [f"{m['ref']}{pos}{m['root']}" for pos, m in additional_muts.items()]
+    if mutations:
+        log.info(
+            f"Found {len(mutations)} additional mutations to add to every lineage: "
+            f"{', '.join(mutations)}"
         )
     else:
-        log.info(
-            f"Found {len(additional_muts_list)} additional mutations to incorporate into lineage paths."
-        )
-
-        # add the additional mutations to the lineage paths after the first item
-        # Ensure the logic for constructing the path string is robust
-        def update_path(path_list):
-            if not path_list:  # Handle empty path_list
-                return ",".join(additional_muts_list)
-            first_node = path_list[0]
-            remaining_nodes = " ".join(path_list[1:])
-            # Construct the new path string carefully
-            new_path_parts = [first_node, ",".join(additional_muts_list)]
-            if remaining_nodes:  # Add remaining nodes only if they exist
-                new_path_parts.append(remaining_nodes)
-            return " > ".join(new_path_parts)
-
-        lineage_paths_df["from_tree_root"] = lineage_paths_df["from_tree_root"].apply(
-            update_path
-        )
-
-    lineage_paths_df.to_csv(output_rerooted_lineage_paths_path, sep="\t")
-    log.debug(f"Rerooted lineage paths saved to {output_rerooted_lineage_paths_path}")
+        log.warning("No additional mutations found to add to lineage paths.")
+    return mutations
