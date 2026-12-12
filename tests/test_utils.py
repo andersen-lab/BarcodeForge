@@ -10,7 +10,6 @@ from barcodeforge.utils import (
     ColorFormatter,
     ensure_reference_is_first_in_alignment,
     setup_logging,
-    sortFun,
 )
 
 
@@ -152,7 +151,3 @@ def test_ensure_reference_first_exits_on_bad_input(
         ensure_reference_is_first_in_alignment(ref, aln, str(out))
     assert not out.exists()
     assert message in caplog.text
-
-
-def test_sortFun():
-    assert sortFun("A123B") == 123

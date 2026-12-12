@@ -1,18 +1,17 @@
-"""Generates barcodes from UShER lineage path files."""
+"""Builds a barcode from the lineage paths that `matUtils extract -C` writes."""
 
 # This script is a modified version of the https://github.com/andersen-lab/Freyja/blob/main/freyja/convert_paths2barcodes.py
 
 import logging
+import re
 
 import pandas as pd
 import typer
 
-from .utils import sortFun
-
 log = logging.getLogger(__name__)
 
 
-def parse_tree_paths(df: pd.DataFrame) -> pd.DataFrame:
+def _parse_tree_paths(df: pd.DataFrame) -> pd.DataFrame:
     """
     Parses lineage paths from a DataFrame and extracts clade information.
     This function processes a DataFrame containing lineage paths, extracting clade names
@@ -32,7 +31,7 @@ def parse_tree_paths(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def convert_to_barcodes(df: pd.DataFrame) -> pd.DataFrame:
+def _convert_to_barcodes(df: pd.DataFrame) -> pd.DataFrame:
     """
     Converts lineage paths DataFrame to barcodes DataFrame.
     This function takes a DataFrame with lineage paths and converts it into a
@@ -85,7 +84,7 @@ def convert_to_barcodes(df: pd.DataFrame) -> pd.DataFrame:
     return df_barcodes
 
 
-def reversion_checking(df_barcodes: pd.DataFrame) -> pd.DataFrame:
+def _reversion_checking(df_barcodes: pd.DataFrame) -> pd.DataFrame:
     """
     Check for reversion pairs in the barcodes DataFrame.
     This function identifies pairs of mutations that are reversions of each other
@@ -111,28 +110,7 @@ def reversion_checking(df_barcodes: pd.DataFrame) -> pd.DataFrame:
     return df_barcodes
 
 
-def check_no_flip_pairs(barcode_file: str):
-    """
-    Test if there are any flip pairs in the generated barcode file.
-    Args:
-        barcode_file (str): Path to the barcode file to be tested.
-    Raises:
-        typer.Exit: If flip pairs are found in the barcode file.
-    """
-    df_barcodes = pd.read_feather(barcode_file).set_index("index")
-    flipPairs = [
-        (d, d[-1] + d[1 : len(d) - 1] + d[0])
-        for d in df_barcodes.columns
-        if (d[-1] + d[1 : len(d) - 1] + d[0]) in df_barcodes.columns
-    ]
-    if len(flipPairs) == 0:
-        log.debug("PASS: no flip pairs found in the generated barcode file.")
-    else:
-        log.error(f"FAIL: flip pairs found: {flipPairs}")
-        raise typer.Exit(1)
-
-
-def check_allele_consistency(df_barcodes: pd.DataFrame):
+def _check_allele_consistency(df_barcodes: pd.DataFrame):
     """
     Extract columns and ensure for every position ([1:-1]) there is only 1 reference allele ([0]).
     Additionally check if any lineage has multiple alternative alleles at the same position.
@@ -166,7 +144,7 @@ def check_allele_consistency(df_barcodes: pd.DataFrame):
         raise typer.Exit(1)
 
 
-def identify_chains(df_barcodes: pd.DataFrame) -> list:
+def _identify_chains(df_barcodes: pd.DataFrame) -> list:
     """
     Identify sequential mutations in the barcodes DataFrame.
     This function looks for mutations that can be sequentially combined
@@ -198,7 +176,7 @@ def identify_chains(df_barcodes: pd.DataFrame) -> list:
         if df_barcodes[(df_barcodes[sm[0]] > 0) & (df_barcodes[sm[1]] > 0)].shape[0] > 0
     ]
 
-    mut_sites = [sortFun(sm[2]) for sm in seq_muts]
+    mut_sites = [_position(sm[2]) for sm in seq_muts]
     # return only one mutation per site for each iteration
     seq_muts = [
         seq_muts[i] for i, ms in enumerate(mut_sites) if ms not in mut_sites[:i]
@@ -206,9 +184,9 @@ def identify_chains(df_barcodes: pd.DataFrame) -> list:
     return seq_muts
 
 
-def check_mutation_chain(df_barcodes: pd.DataFrame) -> pd.DataFrame:
+def _check_mutation_chain(df_barcodes: pd.DataFrame) -> pd.DataFrame:
     # case when (non-reversion) mutation happens in site with existing mutation
-    seq_muts = identify_chains(df_barcodes)
+    seq_muts = _identify_chains(df_barcodes)
     while len(seq_muts) > 0:
         # combine mutations string into single mutation
         for i, sm in enumerate(seq_muts):
@@ -232,70 +210,46 @@ def check_mutation_chain(df_barcodes: pd.DataFrame) -> pd.DataFrame:
             columns=df_barcodes.columns[df_barcodes.sum(axis=0) == 0]
         )
         # in case mutation path leads to a return to the reference.
-        df_barcodes = reversion_checking(df_barcodes)
-        seq_muts = identify_chains(df_barcodes)
-    check_allele_consistency(df_barcodes)
+        df_barcodes = _reversion_checking(df_barcodes)
+        seq_muts = _identify_chains(df_barcodes)
+    _check_allele_consistency(df_barcodes)
     # The barcode should be a binary sparse matrix
     assert df_barcodes.isin([0, 1]).all(axis=None), "Barcode matrix should be binary"
     return df_barcodes
 
 
-def replace_underscore_with_dash(df: pd.DataFrame) -> pd.DataFrame:
+def build_barcode(lineage_paths_path: str, prefix: str = "") -> pd.DataFrame:
+    """Builds the barcode from a `matUtils extract -C` lineage paths file.
+
+    Returns one row per lineage and one column per mutation, sorted by position. A
+    value is 1 if the lineage has the mutation, else 0. Rows are named
+    `{prefix}-{lineage}` (just `{lineage}` with no prefix) with `_` replaced by `-`;
+    a lineage named "unclassified" is dropped.
+
+    Exits if a position has two reference alleles, or if a lineage has two
+    alternative alleles at one position.
     """
-    Replace underscores with dashes in the DataFrame index labels.
-    Parameters:
-        df (pandas.DataFrame): A DataFrame whose index labels may contain underscores.
-    Returns:
-        pandas.DataFrame: The same DataFrame with all underscores in its index labels replaced by dashes.
-    """
-
-    df.index = [i.replace("_", "-") for i in df.index]
-    return df
-
-
-def create_barcodes_from_lineage_paths(
-    input_file_path: str, output_file_path: str, prefix: str = ""
-):
-    """
-    Generates a barcode Feather file from a lineage paths TSV file.
-
-    Args:
-        input_file_path: Path to the input lineage paths file (TSV format from matUtils extract -C).
-        output_file_path: Path to save the generated barcodes (Feather format, with
-            the lineage names in an `index` column, which is how Freyja reads them).
-        prefix: Optional prefix to add to lineage names in the barcode file.
-    """
-    log.debug(f"Reading lineage paths from: {input_file_path}")
-    df = pd.read_csv(input_file_path, sep="\t")
-
-    log.debug("Parsing tree paths...")
-    df = parse_tree_paths(df)
-
-    log.debug("Converting to barcodes...")
-    df_barcodes = convert_to_barcodes(df)
-
-    if prefix and prefix.strip() != "":
-        log.debug(f"Adding prefix '{prefix}' to lineage names...")
+    log.debug(f"Reading lineage paths from: {lineage_paths_path}")
+    df = _parse_tree_paths(pd.read_csv(lineage_paths_path, sep="\t"))
+    df_barcodes = _convert_to_barcodes(df)
+    if prefix:
         df_barcodes.index = [prefix + "-" + str(i) for i in df_barcodes.index]
-
-    log.debug("Performing reversion checking...")
-    df_barcodes = reversion_checking(df_barcodes)
-
-    log.debug("Checking mutation chains...")
-    df_barcodes = check_mutation_chain(df_barcodes)
-
-    log.debug("Replacing underscores with dashes in lineage names...")
-    df_barcodes = replace_underscore_with_dash(df_barcodes)
-
-    log.debug("Sorting barcode columns...")
-    df_barcodes = df_barcodes.reindex(sorted(df_barcodes.columns, key=sortFun), axis=1)
-
-    # Drop unclassified lineage if it exists
+    df_barcodes = _reversion_checking(df_barcodes)
+    df_barcodes = _check_mutation_chain(df_barcodes)
+    df_barcodes.index = [i.replace("_", "-") for i in df_barcodes.index]
+    df_barcodes = df_barcodes.reindex(
+        sorted(df_barcodes.columns, key=_position), axis=1
+    )
     if "unclassified" in df_barcodes.index:
         df_barcodes = df_barcodes.drop(index="unclassified")
+    return df_barcodes
 
-    df_barcodes.reset_index(names="index").to_feather(output_file_path)
-    log.debug(f"Barcode file saved to: {output_file_path}")
 
-    # Test for flip pairs in the final output file
-    check_no_flip_pairs(output_file_path)
+def _position(mutation: str) -> int:
+    """The position in a mutation such as "A123T"."""
+    match = re.search(r"\d+", mutation)
+    if match is None:
+        raise ValueError(
+            f"Cannot extract a numeric position from mutation '{mutation}'"
+        )
+    return int(match.group())

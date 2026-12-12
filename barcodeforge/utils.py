@@ -1,6 +1,5 @@
 import logging
 import os
-import re
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -129,21 +128,3 @@ def ensure_reference_is_first_in_alignment(
             f"alignment (faToVcf needs it first): {output_alignment_path}"
         )
     return output_alignment_path
-
-
-def sortFun(x: str) -> int:
-    """
-    Sort function to extract the numeric position from a mutation string.
-    This function is used to sort mutation strings based on their numeric position,
-    ignoring the nucleotide identities. It extracts the numeric part of the mutation
-    string, which is expected to be in the format 'nuc_position', where 'nuc' is a
-    nucleotide identity and 'position' is a numeric value.
-    Args:
-        x (str): Mutation string in the format 'nuc_position'.
-    Returns:
-        int: The numeric position extracted from the mutation string.
-    """
-    match = re.search(r"\d+", x)
-    if match is None:
-        raise ValueError(f"Cannot extract a numeric position from mutation '{x}'")
-    return int(match.group())
