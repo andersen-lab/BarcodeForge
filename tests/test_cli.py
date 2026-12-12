@@ -1,4 +1,7 @@
+import io
 import json
+import logging
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -8,7 +11,7 @@ from Bio import SeqIO
 from typer.testing import CliRunner
 
 from barcodeforge import __version__
-from barcodeforge.cli import app
+from barcodeforge.cli import ColorFormatter, app, setup_logging
 
 BARCODE = ["barcode", "reference.fasta", "alignment.fasta", "tree.nwk", "lineages.tsv"]
 WORKDIR = "barcodeforge_workdir"
@@ -356,3 +359,77 @@ def test_extract_auspice_data_command(runner, tmp_path):
     df = pd.read_csv(meta_out, sep="\t")
     assert list(df["name"]) == ["root", "A", "B"]
     assert list(df.columns) == ["name", "country"]
+
+
+@pytest.mark.parametrize(
+    "debug, expected",
+    [
+        (False, "[INFO] info\n[ERROR] error\n"),
+        (True, "[DEBUG] debug\n[INFO] info\n[ERROR] error\n"),
+    ],
+)
+def test_setup_logging(capsys, debug, expected):
+    root = logging.getLogger()
+    # Stands in for a handler another library added.
+    other = logging.StreamHandler()
+    root.addHandler(other)
+    try:
+        before = (root.handlers[:], root.level, logging.getLogger("barcodeforge").level)
+        with setup_logging(debug):
+            assert other not in root.handlers
+            log = logging.getLogger("barcodeforge.test")
+            log.debug("debug")
+            log.info("info")
+            log.error("error")
+            logging.getLogger("other_library").info("hidden below WARNING")
+        after = (root.handlers[:], root.level, logging.getLogger("barcodeforge").level)
+    finally:
+        root.removeHandler(other)
+    assert capsys.readouterr().out == expected
+    assert after == before
+
+
+def test_color_formatter():
+    formatter = ColorFormatter("[%(levelname)s] %(message)s")
+
+    def show(level, message, **extra):
+        record = logging.LogRecord("bf", level, __file__, 1, message, None, None)
+        record.__dict__.update(extra)  # what log.info(..., extra=...) does
+        return formatter.format(record)
+
+    assert show(logging.DEBUG, "detail") == "[DEBUG] detail"
+    assert show(logging.INFO, "plain") == "[INFO] plain"
+    assert show(logging.INFO, "step", color="cyan") == typer.style(
+        "[INFO] step", fg="cyan"
+    )
+    assert show(logging.WARNING, "careful") == typer.style(
+        "[WARNING] careful", fg="yellow"
+    )
+    assert show(logging.ERROR, "failed") == typer.style("[ERROR] failed", fg="red")
+
+
+class _FakeTerminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.mark.parametrize(
+    "stream, no_color, coloured",
+    [
+        (_FakeTerminal, None, True),
+        (_FakeTerminal, "1", False),
+        (io.StringIO, None, False),  # piped or redirected
+    ],
+)
+def test_setup_logging_colours_only_on_a_terminal(
+    monkeypatch, stream, no_color, coloured
+):
+    out = stream()
+    monkeypatch.setattr(sys, "stdout", out)
+    if no_color is None:
+        monkeypatch.delenv("NO_COLOR", raising=False)
+    else:
+        monkeypatch.setenv("NO_COLOR", no_color)
+    with setup_logging(debug=False):
+        logging.getLogger("barcodeforge.test").warning("careful")
+    assert ("\x1b[" in out.getvalue()) is coloured

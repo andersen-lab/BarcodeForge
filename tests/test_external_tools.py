@@ -3,8 +3,12 @@ import subprocess
 
 import pytest
 import typer
+from Bio import SeqIO
 
-from barcodeforge.external_tools import run_subprocess_command
+from barcodeforge.external_tools import (
+    ensure_reference_is_first_in_alignment,
+    run_subprocess_command,
+)
 
 
 def _logged(caplog):
@@ -92,3 +96,64 @@ def test_run_subprocess_command_not_found(subprocess_run, caplog):
             ),
         )
     ]
+
+
+def _write(path, text):
+    path.write_text(text)
+    return str(path)
+
+
+def test_ensure_reference_first_keeps_alignment_when_already_first(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG, logger="barcodeforge")
+    ref = _write(tmp_path / "ref.fasta", ">ref\nACGT")
+    aln = _write(tmp_path / "aln.fasta", ">ref\nACGT\n>seq1\nACGA")
+    out = tmp_path / "out.fasta"
+    assert ensure_reference_is_first_in_alignment(ref, aln, str(out)) == aln
+    assert not out.exists()
+    assert _logged(caplog) == [
+        (
+            "DEBUG",
+            "Reference genome 'ref' is already the first sequence in the alignment.",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "alignment, ids, level",
+    [
+        (">seq1\nACGA\n>seq2\nACGC", ["ref", "seq1", "seq2"], "INFO"),
+        # Present but not first: moved, not duplicated.
+        (">seq1\nACGA\n>ref\nACGG", ["ref", "seq1"], "WARNING"),
+    ],
+)
+def test_ensure_reference_first_puts_reference_first(
+    tmp_path, caplog, alignment, ids, level
+):
+    caplog.set_level(logging.INFO, logger="barcodeforge")
+    ref = _write(tmp_path / "ref.fasta", ">ref\nACGT")
+    aln = _write(tmp_path / "aln.fasta", alignment)
+    out = str(tmp_path / "out.fasta")
+    assert ensure_reference_is_first_in_alignment(ref, aln, out) == out
+    records = list(SeqIO.parse(out, "fasta"))
+    assert [r.id for r in records] == ids
+    assert str(records[0].seq) == "ACGT"
+    assert [r.levelname for r in caplog.records] == [level]
+
+
+@pytest.mark.parametrize(
+    "reference, alignment, message",
+    [
+        (">ref\nACG", ">seq1\nACGA", "does not match"),
+        (">ref\nACGT", "", "contains no sequences"),
+    ],
+)
+def test_ensure_reference_first_exits_on_bad_input(
+    tmp_path, caplog, reference, alignment, message
+):
+    ref = _write(tmp_path / "ref.fasta", reference)
+    aln = _write(tmp_path / "aln.fasta", alignment)
+    out = tmp_path / "out.fasta"
+    with pytest.raises(typer.Exit):
+        ensure_reference_is_first_in_alignment(ref, aln, str(out))
+    assert not out.exists()
+    assert message in caplog.text

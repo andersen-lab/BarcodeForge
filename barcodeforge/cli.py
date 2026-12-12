@@ -1,5 +1,8 @@
 import logging
 import os
+import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -10,6 +13,7 @@ from rich.table import Table
 from . import __version__
 from .auspice_tree_to_table import process_auspice_json
 from .external_tools import (
+    ensure_reference_is_first_in_alignment,
     run_fatovcf,
     run_matutils_annotate,
     run_matutils_extract,
@@ -19,10 +23,54 @@ from .format_tree import TreeFormat, write_newick
 from .generate_barcodes import build_barcode
 from .plot_barcode import plot_barcode
 from .ref_muts import root_mutations
-from .utils import ensure_reference_is_first_in_alignment, setup_logging
 
 # Not __name__, which is "__main__" under `python -m barcodeforge.cli`.
 log = logging.getLogger("barcodeforge.cli")
+
+
+class ColorFormatter(logging.Formatter):
+    """Colours WARNING yellow, ERROR red, or a record's `color` (from `extra=`)."""
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        text = super().formatMessage(record)
+        levels = {logging.WARNING: "yellow", logging.ERROR: "red"}
+        color = getattr(record, "color", None) or levels.get(record.levelno)
+        return typer.style(text, fg=color) if color else text
+
+
+@contextmanager
+def setup_logging(debug: bool) -> Generator[None]:
+    """Logs `[LEVEL] message` to stdout inside the `with` block: BarcodeForge from
+    INFO (DEBUG with --debug), other libraries from WARNING.
+
+    Replaces the root handlers, so a handler another library added can't print
+    everything twice. Restores them on exit, so none is left on a closed stream.
+    """
+    root = logging.getLogger()
+    package = logging.getLogger("barcodeforge")
+    old_handlers, old_root_level, old_package_level = (
+        root.handlers[:],
+        root.level,
+        package.level,
+    )
+    handler = logging.StreamHandler(sys.stdout)
+    # Colour only on a terminal, and not when NO_COLOR is set (no-color.org).
+    color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    formatter = ColorFormatter if color else logging.Formatter
+    handler.setFormatter(formatter("[%(levelname)s] %(message)s"))
+    for h in old_handlers:
+        root.removeHandler(h)
+    root.addHandler(handler)
+    root.setLevel(logging.WARNING)
+    package.setLevel(logging.DEBUG if debug else logging.INFO)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+        for h in old_handlers:
+            root.addHandler(h)
+        root.setLevel(old_root_level)
+        package.setLevel(old_package_level)
 
 
 def log_step(number: int, text: str) -> None:
@@ -222,7 +270,6 @@ def barcode(
         alignment_path,
         os.path.join(intermediate_dir, "alignment_with_reference.fasta"),
     )
-
     vcf_path = run_fatovcf(alignment_path, workdir=intermediate_dir)
 
     log_step(3, "Placing samples on the tree (usher)")
