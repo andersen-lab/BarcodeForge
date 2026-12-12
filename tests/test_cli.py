@@ -241,7 +241,7 @@ def test_barcode_command_output(runner, files, mocker):
         "[INFO] Step 3/7: Placing samples on the tree (usher)",
         "[INFO] Step 4/7: Annotating lineages on the tree (matUtils annotate)",
         "[INFO] Step 5/7: Extracting lineage paths (matUtils extract)",
-        "[INFO] Step 6/7: Rerooting lineage paths",
+        "[INFO] Step 6/7: Finding mutations between the reference and the tree's root",
         "[INFO] Step 7/7: Building barcodes and plot",
     ]
     # Not the last line: matplotlib's warnings can follow it.

@@ -13,9 +13,9 @@ def _build(tmp_path, paths, prefix=""):
     lineage_paths = tmp_path / "lineagePaths.txt"
     lineage_paths.write_text(HEADER + paths)
     feather = tmp_path / "barcode.feather"
-    build_barcode(str(lineage_paths), prefix).reset_index(names="index").to_feather(
-        feather
-    )
+    build_barcode(str(lineage_paths), prefix=prefix).reset_index(
+        names="index"
+    ).to_feather(feather)
     return pd.read_feather(feather).set_index("index").rename_axis(None).to_csv()
 
 
