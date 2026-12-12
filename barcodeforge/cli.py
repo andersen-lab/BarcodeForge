@@ -17,7 +17,7 @@ from .external_tools import (
 )
 from .format_tree import TreeFormat, write_newick
 from .generate_barcodes import build_barcode
-from .plot_barcode import create_barcode_plot
+from .plot_barcode import plot_barcode
 from .ref_muts import process_and_reroot_lineages
 from .utils import ensure_reference_is_first_in_alignment, setup_logging
 
@@ -277,11 +277,7 @@ def barcode(
     # Freyja reads the lineage names from the "index" column.
     barcode.reset_index(names="index").to_feather(barcode_path)
     log.debug(f"Wrote the barcode to {barcode_path}")
-    plotted = create_barcode_plot(
-        input_file_path=barcode_path,
-        chunk_size=plot_chunk_size,
-        output_file_path=plot_output_path,
-    )
+    plotted = plot_barcode(barcode, plot_output_path, chunk_size=plot_chunk_size)
 
     outputs = [barcode_path, plot_output_path, auspice_json_path]
     if not plotted:
