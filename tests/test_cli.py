@@ -42,13 +42,17 @@ def files(tmp_path, monkeypatch):
 def patch_pipeline(mocker):
     """Replaces every step of `barcode` with a mock; returns them by name."""
     names = (
-        "run_subprocess_command",
         "convert_nexus_to_newick",
         "process_and_reroot_lineages",
         "create_barcodes_from_lineage_paths",
         "create_barcode_plot",
     )
-    return {name: mocker.patch(f"barcodeforge.cli.{name}") for name in names}
+    mocks = {name: mocker.patch(f"barcodeforge.cli.{name}") for name in names}
+    # faToVcf, usher and matUtils all run through this.
+    mocks["run_subprocess_command"] = mocker.patch(
+        "barcodeforge.external_tools.run_subprocess_command"
+    )
+    return mocks
 
 
 @pytest.mark.parametrize(
@@ -210,7 +214,7 @@ def test_barcode_command_rejects_bad_paths(runner, files, position, value, messa
 )
 def test_barcode_command_errors_exit_1(runner, files, mocker, tree, options, message):
     # Library errors exit 1 without "Aborted." (which typer.Abort printed).
-    mocker.patch("barcodeforge.cli.run_subprocess_command")
+    mocker.patch("barcodeforge.external_tools.run_subprocess_command")
     Path("tree.txt").write_text("(A,B);")
     result = runner.invoke(app, [*BARCODE[:3], tree, BARCODE[4], *options])
     assert result.exit_code == 1

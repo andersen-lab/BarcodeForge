@@ -1,6 +1,5 @@
 import logging
 import os
-import shlex
 from pathlib import Path
 from typing import Annotated
 
@@ -10,6 +9,12 @@ from rich.table import Table
 
 from . import __version__
 from .auspice_tree_to_table import process_auspice_json
+from .external_tools import (
+    run_fatovcf,
+    run_matutils_annotate,
+    run_matutils_extract,
+    run_usher,
+)
 from .format_tree import convert_nexus_to_newick
 from .generate_barcodes import create_barcodes_from_lineage_paths
 from .plot_barcode import create_barcode_plot
@@ -18,7 +23,6 @@ from .utils import (
     TreeFormat,
     ensure_reference_is_first_in_alignment,
     resolve_tree_format,
-    run_subprocess_command,
     setup_logging,
 )
 
@@ -192,6 +196,7 @@ def barcode(
     lineages_path = str(lineages)
     clean_prefix = prefix.strip()
     intermediate_dir = "barcodeforge_workdir"
+    auspice_json_path = "auspice_tree.json"
 
     inputs = Table(title=f"BarcodeForge {__version__}", show_header=False)
     inputs.add_column()
@@ -220,88 +225,49 @@ def barcode(
         os.path.join(intermediate_dir, "alignment_with_reference.fasta"),
     )
 
-    fatovcf_output_vcf = os.path.join(intermediate_dir, "aligned.vcf")
-    fatovcf_cmd = ["faToVcf", alignment_path, fatovcf_output_vcf]
-    run_subprocess_command(fatovcf_cmd, error_message_prefix="Error running faToVcf")
+    vcf_path = run_fatovcf(alignment_path, workdir=intermediate_dir)
 
     log_step(2, "Preparing the tree")
-
-    output_converted_tree_path = os.path.join(intermediate_dir, "converted_tree.nwk")
-    usher_output_pb = os.path.join(intermediate_dir, "tree.pb")
-
+    newick_path = os.path.join(intermediate_dir, "converted_tree.nwk")
     convert_nexus_to_newick(
         input_file=tree_path,
-        output_file=output_converted_tree_path,
+        output_file=newick_path,
         input_format=resolved_tree_format,
     )
-    log.debug(f"Wrote the Newick tree to {output_converted_tree_path}")
-
-    usher_cmd = ["usher"]
-    if usher_args:
-        usher_cmd.extend(shlex.split(usher_args))
-    usher_cmd.extend(
-        [
-            "-t",
-            output_converted_tree_path,
-            "-v",
-            fatovcf_output_vcf,
-            "-o",
-            usher_output_pb,
-            "-T",
-            str(threads),
-        ]
-    )
+    log.debug(f"Wrote the Newick tree to {newick_path}")
 
     log_step(3, "Placing samples on the tree (usher)")
-    run_subprocess_command(usher_cmd, error_message_prefix="Error running USHER")
-
-    annotated_pb = os.path.join(intermediate_dir, "annotated_tree.pb")
-    matutils_annotate_cmd = [
-        "matUtils",
-        "annotate",
-        "--set-overlap",
-        str(matutils_overlap),
-        "-i",
-        usher_output_pb,
-        "-c",
-        lineages_path,
-        "-o",
-        annotated_pb,
-        "-T",
-        str(threads),
-    ]
-
-    log_step(4, "Annotating lineages on the tree (matUtils annotate)")
-    run_subprocess_command(
-        matutils_annotate_cmd, error_message_prefix="Error running matUtils annotate"
+    tree_pb_path = run_usher(
+        newick_path,
+        vcf_path,
+        workdir=intermediate_dir,
+        threads=threads,
+        usher_args=usher_args,
     )
 
-    matutils_extract_cmd = [
-        "matUtils",
-        "extract",
-        "-i",
-        annotated_pb,
-        "-C",
-        os.path.join(intermediate_dir, "lineagePaths.txt"),
-        "-S",
-        os.path.join(intermediate_dir, "samplePaths.txt"),
-        "-j",
-        "auspice_tree.json",
-        "-T",
-        str(threads),
-    ]
+    log_step(4, "Annotating lineages on the tree (matUtils annotate)")
+    annotated_pb_path = run_matutils_annotate(
+        tree_pb_path,
+        lineages_path,
+        workdir=intermediate_dir,
+        overlap=matutils_overlap,
+        threads=threads,
+    )
 
     log_step(5, "Extracting lineage paths (matUtils extract)")
-    run_subprocess_command(
-        matutils_extract_cmd, error_message_prefix="Error running matUtils extract"
+    lineage_paths_path, sample_paths_path = run_matutils_extract(
+        annotated_pb_path,
+        workdir=intermediate_dir,
+        threads=threads,
+        auspice_json_path=auspice_json_path,
     )
 
     log_step(6, "Rerooting lineage paths")
     process_and_reroot_lineages(
-        sample_muts_path=os.path.join(intermediate_dir, "samplePaths.txt"),
+        sample_muts_path=sample_paths_path,
         reference_fasta_path=reference_genome_path,
         sequences_fasta_path=alignment_path,
-        input_lineage_paths_path=os.path.join(intermediate_dir, "lineagePaths.txt"),
+        input_lineage_paths_path=lineage_paths_path,
         output_additional_muts_path=os.path.join(
             intermediate_dir, "additional_mutations.tsv"
         ),
@@ -326,7 +292,7 @@ def barcode(
         output_file_path=plot_output_path,
     )
 
-    outputs = [barcode_path, plot_output_path, "auspice_tree.json"]
+    outputs = [barcode_path, plot_output_path, auspice_json_path]
     if not plotted:
         outputs.remove(plot_output_path)
     log.info(f"Done. Wrote {', '.join(outputs)}")

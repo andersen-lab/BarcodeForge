@@ -1,0 +1,94 @@
+import logging
+import subprocess
+
+import pytest
+import typer
+
+from barcodeforge.external_tools import run_subprocess_command
+
+
+def _logged(caplog):
+    """(level, message) of each record that was logged."""
+    return [(r.levelname, r.getMessage()) for r in caplog.records]
+
+
+@pytest.fixture
+def subprocess_run(mocker):
+    return mocker.patch("subprocess.run")
+
+
+@pytest.mark.parametrize("stderr", ["some warnings", ""])
+def test_run_subprocess_command_logs_output_at_debug(subprocess_run, caplog, stderr):
+    caplog.set_level(logging.DEBUG, logger="barcodeforge")
+    subprocess_run.return_value = subprocess.CompletedProcess(
+        args=["tool"], returncode=0, stdout="out", stderr=stderr
+    )
+    run_subprocess_command(["tool", "arg"])
+    expected = [("DEBUG", "Running command: tool arg"), ("DEBUG", "tool stdout:\nout")]
+    if stderr:  # empty stderr is skipped
+        expected.append(("DEBUG", f"tool stderr:\n{stderr}"))
+    assert _logged(caplog) == expected
+
+
+THIRTY_LINES = "".join(f"line {i}\n" for i in range(1, 31))
+
+
+@pytest.mark.parametrize(
+    "returncode, stdout, stderr, message",
+    [
+        (1, "out", "err", "exited with status 1. Its last output:\n    err"),
+        # Blank stderr: the end of stdout is shown instead.
+        (
+            2,
+            THIRTY_LINES,
+            "\n",
+            "exited with status 2. Its last output (10 earlier lines not shown; "
+            "--debug shows all):\n" + "\n".join(f"    line {i}" for i in range(11, 31)),
+        ),
+        (1, "", "", "exited with status 1."),
+        (-9, "", "", "was killed by SIGKILL."),
+    ],
+)
+def test_run_subprocess_command_failure(
+    subprocess_run, caplog, returncode, stdout, stderr, message
+):
+    caplog.set_level(logging.INFO, logger="barcodeforge")
+    subprocess_run.side_effect = subprocess.CalledProcessError(
+        returncode=returncode, cmd=["tool"], output=stdout, stderr=stderr
+    )
+    with pytest.raises(typer.Exit):
+        run_subprocess_command(["tool"], error_message_prefix="Error running tool")
+    assert _logged(caplog) == [("ERROR", f"Error running tool: tool {message}")]
+
+
+def test_run_subprocess_command_failure_debug(subprocess_run, caplog):
+    # The full output is logged at DEBUG, so the error doesn't repeat its end.
+    caplog.set_level(logging.DEBUG, logger="barcodeforge")
+    subprocess_run.side_effect = subprocess.CalledProcessError(
+        returncode=1, cmd=["tool"], output="out", stderr="err"
+    )
+    with pytest.raises(typer.Exit):
+        run_subprocess_command(
+            ["tool", "arg"], error_message_prefix="Error running tool"
+        )
+    assert _logged(caplog) == [
+        ("DEBUG", "Running command: tool arg"),
+        ("DEBUG", "tool stdout:\nout"),
+        ("DEBUG", "tool stderr:\nerr"),
+        ("ERROR", "Error running tool: tool exited with status 1."),
+    ]
+
+
+def test_run_subprocess_command_not_found(subprocess_run, caplog):
+    subprocess_run.side_effect = FileNotFoundError
+    with pytest.raises(typer.Exit):
+        run_subprocess_command(["missing"], error_message_prefix="Error running tool")
+    assert _logged(caplog) == [
+        (
+            "ERROR",
+            (
+                "Error running tool: missing command not found. Please ensure it is "
+                "installed and in your PATH."
+            ),
+        )
+    ]
