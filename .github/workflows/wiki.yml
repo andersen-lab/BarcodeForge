@@ -1,0 +1,46 @@
+name: Wiki
+
+# docs/ is the wiki's source. A push to main that changes docs/ copies it to the
+# wiki, and an edit made on the wiki itself (gollum) is undone by copying docs/ back.
+on:
+  push:
+    branches: [ main ]
+    paths: [ docs/**, .github/workflows/wiki.yml ]
+  gollum:
+  workflow_dispatch:
+
+# The wiki is its own git repo, <repo>.wiki.git, and pushing to it needs this.
+# A push made with GITHUB_TOKEN doesn't start another run, so the copy below
+# doesn't trigger gollum again.
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+
+jobs:
+  copy-docs:
+    name: Copy docs/ to the wiki
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Copy docs/ to the wiki
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git clone --quiet "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" wiki
+          # --delete removes pages that aren't in docs/, such as ones made on the wiki.
+          rsync -a --delete --exclude .git docs/ wiki/
+          cd wiki
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The wiki already matches docs/."
+            exit 0
+          fi
+          git status --short
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Copy docs/ from ${GITHUB_SHA::7}"
+          git push --quiet
