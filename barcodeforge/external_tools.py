@@ -151,6 +151,40 @@ def ensure_reference_is_first_in_alignment(
     return output_alignment_path
 
 
+def check_references(alignment_path: str, barcode_reference_path: str) -> None:
+    """For --alignment-reference. Exits unless the alignment's first sequence (the
+    alignment reference) and the barcode reference both have no gaps, and the
+    barcode reference is as long as the alignment.
+
+    faToVcf numbers positions by its reference's bases, and step 6 compares the
+    barcode reference with the tree's root column by column. With no gaps in
+    either, alignment columns are positions in both references.
+    """
+    first = next(SeqIO.parse(alignment_path, "fasta"))
+    try:
+        barcode_ref = SeqIO.read(barcode_reference_path, "fasta")
+    except ValueError as e:
+        log.error(
+            f"Barcode reference '{barcode_reference_path}' must contain exactly one "
+            f"sequence ({e})."
+        )
+        raise typer.Exit(1)
+    for kind, record in (("alignment", first), ("barcode", barcode_ref)):
+        if "-" in record.seq:
+            log.error(
+                f"The {kind} reference '{record.id}' has gaps in the alignment. "
+                "Positions would differ between the two references."
+            )
+            raise typer.Exit(1)
+    if len(barcode_ref.seq) != len(first.seq):
+        log.error(
+            f"The barcode reference '{barcode_ref.id}' is {len(barcode_ref.seq)} "
+            f"long, but the alignment is {len(first.seq)} wide. With "
+            "--alignment-reference, it must line up with the alignment's columns."
+        )
+        raise typer.Exit(1)
+
+
 def run_fatovcf(alignment_path: str, workdir: str) -> str:
     """Calls variants in the alignment against its first sequence. Returns the VCF."""
     vcf_path = os.path.join(workdir, "aligned.vcf")

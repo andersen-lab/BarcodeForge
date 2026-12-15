@@ -52,22 +52,37 @@ jobs:
         python-version: [ "3.11", "3.12", "3.13", "3.14" ]
         case:
           - reroot-to-alignment-reference
+          - reroot-to-non-alignment-reference
+          - reference-not-in-tree
         tree: [ nwk, nexus ]
         exclude:
           - { tree: nexus, python-version: "3.11" }
           - { tree: nexus, python-version: "3.12" }
           - { tree: nexus, python-version: "3.13" }
+        # All cases share aligned.fasta, made against the case 1 reference. Only case 1
+        # needs no root mutations: its barcode reference is the alignment reference.
         include:
           - case: reroot-to-alignment-reference
             placement-log: to the start of a copy of the alignment
             root-log: is present in sample mutations file.
             root-mutations-log: No additional mutations found
+          - case: reroot-to-non-alignment-reference
+            alignment-reference: tests/data/rsv-a/reroot-to-alignment-reference/reference.fasta
+            placement-log: to the start of a copy of the alignment
+            root-log: is present in sample mutations file.
+            root-mutations-log: additional mutations to add to every lineage
+          - case: reference-not-in-tree
+            alignment-reference: tests/data/rsv-a/reroot-to-alignment-reference/reference.fasta
+            placement-log: to the start of a copy of the alignment
+            root-log: not present in sample mutations file. Inferring root sequence.
+            root-mutations-log: additional mutations to add to every lineage
     # shell: bash adds -o pipefail, so a barcodeforge failure isn't hidden by tee.
     defaults:
       run:
         shell: bash
     env:
       REFERENCE: tests/data/rsv-a/${{ matrix.case }}/reference.fasta
+      ALIGNMENT_REFERENCE: ${{ matrix.alignment-reference }}
       ALIGNMENT: tests/data/rsv-a/aligned.fasta
       TREE: tests/data/rsv-a/tree.${{ matrix.tree }}
       LINEAGES: tests/data/rsv-a/lineages.tsv
@@ -100,7 +115,9 @@ jobs:
 
       - name: Make the barcode
         run: |
+          # --alignment-reference only when the matrix sets it.
           barcodeforge --debug barcode "$REFERENCE" "$ALIGNMENT" "$TREE" "$LINEAGES" \
+            ${ALIGNMENT_REFERENCE:+--alignment-reference "$ALIGNMENT_REFERENCE"} \
             --matutils-overlap 0.8 --threads 4 --prefix RSVa | tee barcode.log
 
       - name: Check where the reference was put, how the root was found, and the root mutations
