@@ -13,6 +13,7 @@ from rich.table import Table
 from . import __version__
 from .auspice_tree_to_table import process_auspice_json
 from .external_tools import (
+    check_headers,
     check_references,
     ensure_reference_is_first_in_alignment,
     run_fatovcf,
@@ -290,9 +291,10 @@ def barcode(
         alignment_path,
         os.path.join(intermediate_dir, "alignment_with_reference.fasta"),
     )
+    # Before the slow steps, so bad inputs fail early.
     if alignment_reference:
-        # Before the slow steps, so bad references fail early.
         check_references(alignment_path, barcode_reference_path)
+    check_headers(alignment_path, {alignment_reference_path, barcode_reference_path})
     vcf_path = run_fatovcf(alignment_path, workdir=intermediate_dir)
 
     log_step(3, "Placing samples on the tree (usher)")

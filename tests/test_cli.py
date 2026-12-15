@@ -366,6 +366,20 @@ def test_barcode_command_rejects_bad_references(
     tools.assert_not_called()
 
 
+def test_barcode_command_rejects_references_with_one_header(runner, files, mocker):
+    # The barcode reference would be taken for the alignment reference's tip.
+    Path("other.fasta").write_text(">ref_genome_id\nTGCTAGCTAGCTAGCT")
+    tools = fake_tools(mocker)
+    args = ["barcode", "other.fasta", *BARCODE[2:]]
+    result = runner.invoke(app, [*args, "--alignment-reference", "reference.fasta"])
+    assert result.exit_code == 1
+    assert (
+        "[ERROR] The alignment's 'ref_genome_id' and the one in other.fasta are "
+        "different sequences"
+    ) in result.output
+    tools.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "position, value, message",
     [
