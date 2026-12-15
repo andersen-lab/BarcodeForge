@@ -24,7 +24,8 @@ def read_lineage_paths(lineage_paths_path: str) -> pd.DataFrame:
     if paths.empty:
         log.error(
             "matUtils found no lineages on the tree. Check that the sample names in "
-            "the lineages file are in the tree."
+            "--lineages are in the tree, or, for a mutation-annotated tree without "
+            "--lineages, that it has lineage annotations."
         )
         raise typer.Exit(1)
     return paths

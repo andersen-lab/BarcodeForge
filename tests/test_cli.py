@@ -78,12 +78,19 @@ NO_ROOT_MUTATIONS_BARCODE = (
 )
 
 
-def fake_tools(mocker, lineage_paths=LINEAGE_PATHS, sample_paths=REFERENCE_IN_TREE):
+def fake_tools(
+    mocker,
+    lineage_paths=LINEAGE_PATHS,
+    sample_paths=REFERENCE_IN_TREE,
+    sample_clades="sample\tannotation_1\nseq1\tlineageA\n",
+):
     """Stands in for faToVcf, usher and matUtils, which all run through
-    run_subprocess_command. matUtils extract writes its files, so every step after
-    it runs for real. Returns the mock."""
+    run_subprocess_command. matUtils summary and extract write their files, so every
+    step after them runs for real. Returns the mock."""
 
     def run(cmd, error_message_prefix=""):
+        if cmd[:2] == ["matUtils", "summary"]:
+            Path(cmd[cmd.index("-C") + 1]).write_text(sample_clades)
         if cmd[:2] == ["matUtils", "extract"]:
             Path(cmd[cmd.index("-C") + 1]).write_text(lineage_paths)
             Path(cmd[cmd.index("-S") + 1]).write_text(sample_paths)
@@ -157,8 +164,9 @@ def test_barcode_command_runs_each_tool(
         ["faToVcf", "alignment.fasta", f"{w}/aligned.vcf"],
         ["usher", *usher_args, "-t", f"{w}/converted_tree.nwk", "-v"]
         + [f"{w}/aligned.vcf", "-o", f"{w}/tree.pb", "-T", threads],
-        ["matUtils", "annotate", "--set-overlap", overlap, "-i", f"{w}/tree.pb"]
-        + ["-c", "lineages.tsv", "-o", f"{w}/annotated_tree.pb", "-T", threads],
+        ["matUtils", "annotate", "--clear-current", "--set-overlap", overlap]
+        + ["-i", f"{w}/tree.pb", "-c", "lineages.tsv"]
+        + ["-o", f"{w}/annotated_tree.pb", "-T", threads],
         ["matUtils", "extract", "-i", f"{w}/annotated_tree.pb"]
         + ["-C", f"{w}/lineagePaths.txt", "-S", f"{w}/samplePaths.txt"]
         + ["-j", "auspice_tree.json", "-T", threads],
@@ -368,13 +376,15 @@ def test_barcode_command_with_alignment_reference(runner, files, mocker):
         ),
     ],
 )
+@pytest.mark.parametrize("tree", ["tree.nwk", "tree.pb"])
 def test_barcode_command_rejects_bad_references(
-    runner, files, mocker, alignment_reference, barcode_reference, message
+    runner, files, mocker, tree, alignment_reference, barcode_reference, message
 ):
+    Path("tree.pb").write_bytes(b"\x0a\x00")
     Path("aln_ref.fasta").write_text(alignment_reference)
     Path("other.fasta").write_text(barcode_reference)
     tools = fake_tools(mocker)
-    args = ["barcode", "other.fasta", *BARCODE[2:]]
+    args = ["barcode", "other.fasta", tree, *INPUTS]
     result = runner.invoke(app, [*args, "--alignment-reference", "aln_ref.fasta"])
     assert result.exit_code == 1
     assert f"[ERROR] {message}" in result.output
@@ -413,12 +423,19 @@ def test_barcode_command_rejects_bad_paths(runner, files, position, value, messa
 
 
 @pytest.mark.parametrize("missing", ["--alignment", "--lineages"])
-def test_barcode_command_needs_alignment_and_lineages(runner, files, missing):
+@pytest.mark.parametrize("tree", ["tree.nwk", "tree.nexus"])
+def test_barcode_command_needs_alignment_and_lineages(
+    runner, files, mocker, missing, tree
+):
+    Path("tree.nexus").write_text(NEXUS_TREE)
+    tools = fake_tools(mocker)
     i = INPUTS.index(missing)
-    args = ["barcode", "reference.fasta", "tree.nwk", *INPUTS[:i], *INPUTS[i + 2 :]]
+    args = ["barcode", "reference.fasta", tree, *INPUTS[:i], *INPUTS[i + 2 :]]
     result = runner.invoke(app, args)
     assert result.exit_code == 2
-    assert f"Missing option '{missing}'" in result.output
+    tree_format = tree.split(".")[1].replace("nwk", "newick")
+    assert f"{missing} is required with a {tree_format} tree." in result.output
+    tools.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -436,6 +453,114 @@ def test_barcode_command_errors_exit_1(runner, files, mocker, tree, options, mes
     assert result.exit_code == 1
     assert message in result.output
     assert "Aborted" not in result.output
+
+
+MAT = ["barcode", "reference.fasta", "tree.pb"]
+
+
+@pytest.fixture
+def mat(files):
+    """A mutation-annotated tree. The tools are faked, so it's never read."""
+    Path("tree.pb").write_bytes(b"\x0a\x00")
+
+
+@pytest.mark.parametrize(
+    "options, step_4, commands",
+    [
+        # It uses its own lineage annotations.
+        (
+            [],
+            "Checking the tree's lineage annotations (matUtils summary)",
+            [
+                ["matUtils", "summary", "-i", "tree.pb"]
+                + ["-C", f"{WORKDIR}/sample_clades.tsv", "-T", "8"],
+                ["matUtils", "extract", "-i", "tree.pb"],
+            ],
+        ),
+        # --lineages replaces them.
+        (
+            ["--lineages", "lineages.tsv"],
+            "Annotating lineages on the tree (matUtils annotate)",
+            [
+                ["matUtils", "annotate", "--clear-current", "--set-overlap", "0.0"]
+                + ["-i", "tree.pb", "-c", "lineages.tsv"]
+                + ["-o", f"{WORKDIR}/annotated_tree.pb", "-T", "8"],
+                ["matUtils", "extract", "-i", f"{WORKDIR}/annotated_tree.pb"],
+            ],
+        ),
+    ],
+)
+def test_barcode_command_with_a_mat(runner, mat, mocker, options, step_4, commands):
+    tools = fake_tools(mocker, sample_paths=REFERENCE_NOT_IN_TREE)
+    result = runner.invoke(app, MAT + options, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+
+    # No faToVcf or usher. extract is checked only up to its input.
+    called = [c.args[0] for c in tools.call_args_list]
+    assert [called[0], called[1][:4]] == commands
+    assert [line for line in result.output.splitlines() if "Step " in line] == [
+        f"[INFO] Step 4/7: {step_4}",
+        "[INFO] Step 5/7: Extracting lineage paths (matUtils extract)",
+        "[INFO] Step 6/7: Finding mutations between the barcode reference and the tree's root",
+        "[INFO] Step 7/7: Building barcodes and plot",
+    ]
+    assert read_barcode("barcode.feather") == NO_ROOT_MUTATIONS_BARCODE
+
+
+def test_barcode_command_with_a_mat_and_alignment_reference(runner, mat, mocker):
+    fake_tools(mocker, sample_paths=REFERENCE_NOT_IN_TREE)
+    result = runner.invoke(
+        app,
+        [*MAT, "--alignment-reference", "alignment_reference.fasta"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    # Every lineage gets T16G, as on the Newick route.
+    assert read_barcode("barcode.feather") == (
+        ",A1T,C3G,G6A,T8C,T16G\n"
+        "lineageA,1.0,1.0,0.0,0.0,1.0\n"
+        "lineageB,1.0,0.0,1.0,1.0,1.0\n"
+        "lineage-C,0.0,0.0,0.0,0.0,1.0\n"
+    )
+
+
+def test_barcode_command_with_a_mat_skips_unused_options(runner, mat, mocker):
+    tools = fake_tools(mocker, sample_paths=REFERENCE_NOT_IN_TREE)
+    options = ["--alignment", "alignment.fasta", "--usher-args", "-U"]
+    options += ["--matutils-overlap", "0.5"]
+    result = runner.invoke(app, MAT + options, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    for name in ["--alignment", "--usher-args"]:
+        assert (
+            f"[WARNING] {name} isn't used with a mutation-annotated tree. Skipping it."
+        ) in result.output
+    assert (
+        "[WARNING] --matutils-overlap is only used with --lineages. Skipping it."
+    ) in result.output
+    assert [c.args[0][:2] for c in tools.call_args_list] == [
+        ["matUtils", "summary"],
+        ["matUtils", "extract"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "tool_kwargs, message",
+    [
+        (
+            {"sample_clades": "sample\tannotation_1\tannotation_2\n"},
+            "The tree has 2 sets of lineage annotations",
+        ),
+        (
+            {"lineage_paths": "clade\troot_id\tfrom_tree_root\n"},
+            "matUtils found no lineages on the tree.",
+        ),
+    ],
+)
+def test_barcode_command_with_a_mat_exits(runner, mat, mocker, tool_kwargs, message):
+    fake_tools(mocker, **{"sample_paths": REFERENCE_NOT_IN_TREE, **tool_kwargs})
+    result = runner.invoke(app, MAT)
+    assert result.exit_code == 1
+    assert f"[ERROR] {message}" in result.output
 
 
 def test_extract_auspice_data_command(runner, tmp_path):

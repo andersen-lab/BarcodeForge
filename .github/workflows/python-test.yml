@@ -54,11 +54,15 @@ jobs:
           - reroot-to-alignment-reference
           - reroot-to-non-alignment-reference
           - reference-not-in-tree
-        tree: [ nwk, nexus ]
+        # tree.pb is a mutation-annotated tree, made in the job from tree.nwk.
+        tree: [ nwk, nexus, pb ]
         exclude:
           - { tree: nexus, python-version: "3.11" }
           - { tree: nexus, python-version: "3.12" }
           - { tree: nexus, python-version: "3.13" }
+          - { tree: pb, python-version: "3.11" }
+          - { tree: pb, python-version: "3.12" }
+          - { tree: pb, python-version: "3.13" }
         # All cases share aligned.fasta, made against the case 1 reference. Only case 1
         # needs no root mutations: its barcode reference is the alignment reference.
         include:
@@ -76,6 +80,10 @@ jobs:
             placement-log: to the start of a copy of the alignment
             root-log: "isn't a sample in the tree, so it's compared with hRSV/A/England/397/2017,"
             root-mutations-log: additional mutations to add to every lineage
+          # A mutation-annotated tree skips faToVcf and usher, so nothing is put in the
+          # alignment. It uses its own lineage annotations.
+          - tree: pb
+            placement-log: steps 1-3 (tree, faToVcf and usher) are skipped.
     # shell: bash adds -o pipefail, so a barcodeforge failure isn't hidden by tee.
     defaults:
       run:
@@ -113,13 +121,29 @@ jobs:
       - name: Install
         run: pip install .
 
+      # The test data has no mutation-annotated tree, so one is made from tree.nwk:
+      # usher's tree, built on the case 1 reference like the alignment, with the
+      # lineages.
+      - name: Make the mutation-annotated tree
+        if: matrix.tree == 'pb'
+        run: |
+          barcodeforge barcode tests/data/rsv-a/reroot-to-alignment-reference/reference.fasta \
+            tests/data/rsv-a/tree.nwk --alignment "$ALIGNMENT" --lineages "$LINEAGES" \
+            --matutils-overlap 0.8 --threads 4
+          cp barcodeforge_workdir/annotated_tree.pb "$TREE"
+          rm -r barcodeforge_workdir barcode.feather barcode_plot.pdf auspice_tree.json
+
       - name: Make the barcode
         run: |
+          # A mutation-annotated tree needs no alignment, and has its own lineages.
           # --alignment-reference only when the matrix sets it.
-          barcodeforge --debug barcode "$REFERENCE" "$TREE" \
-            --alignment "$ALIGNMENT" --lineages "$LINEAGES" \
+          INPUTS=()
+          if [[ $TREE != *.pb ]]; then
+            INPUTS=(--alignment "$ALIGNMENT" --lineages "$LINEAGES" --matutils-overlap 0.8)
+          fi
+          barcodeforge --debug barcode "$REFERENCE" "$TREE" "${INPUTS[@]}" \
             ${ALIGNMENT_REFERENCE:+--alignment-reference "$ALIGNMENT_REFERENCE"} \
-            --matutils-overlap 0.8 --threads 4 --prefix RSVa | tee barcode.log
+            --threads 4 --prefix RSVa | tee barcode.log
 
       - name: Check where the reference was put, how the root was found, and the root mutations
         run: |
