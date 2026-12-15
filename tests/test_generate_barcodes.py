@@ -59,6 +59,12 @@ def _build(tmp_path, paths, prefix=""):
         ("L1\tnode_1\tG100A,A9T,C20G\n", "", ",A9T,C20G,G100A\nL1,1,1,1\n"),
         # A lineage at the root, with no mutations, is kept.
         ("L1\tnode_1\t\nL2\tnode_2\tA1T\n", "", ",A1T\nL1,0.0\nL2,1.0\n"),
+        # Names are read as text: "NA" isn't missing, and "1" isn't a number.
+        (
+            "NA\tnode_1\tA1T\n1\tnode_2\tC3G\n",
+            "",
+            ",A1T,C3G\nNA,1.0,0.0\n1,0.0,1.0\n",
+        ),
     ],
 )
 def test_build_barcode(tmp_path, paths, prefix, expected):
@@ -82,3 +88,12 @@ def test_build_barcode_exits_on_conflicting_alleles(tmp_path, caplog, paths, mes
     with pytest.raises(typer.Exit):
         _build(tmp_path, paths)
     assert message in caplog.text
+
+
+@pytest.mark.parametrize("text", ["", HEADER])  # a zero-byte file, or just the header
+def test_build_barcode_exits_without_lineages(tmp_path, caplog, text):
+    lineage_paths = tmp_path / "lineagePaths.txt"
+    lineage_paths.write_text(text)
+    with pytest.raises(typer.Exit):
+        build_barcode(str(lineage_paths))
+    assert "matUtils found no lineages on the tree." in caplog.text

@@ -12,6 +12,24 @@ import typer
 log = logging.getLogger(__name__)
 
 
+def read_lineage_paths(lineage_paths_path: str) -> pd.DataFrame:
+    """Reads a `matUtils extract -C` lineage paths file as strings, so lineages
+    named "NA" or "1" keep their names. Exits if it has no lineages."""
+    try:
+        paths = pd.read_csv(
+            lineage_paths_path, sep="\t", dtype=str, keep_default_na=False
+        )
+    except pd.errors.EmptyDataError:  # a zero-byte file
+        paths = pd.DataFrame()
+    if paths.empty:
+        log.error(
+            "matUtils found no lineages on the tree. Check that the sample names in "
+            "the lineages file are in the tree."
+        )
+        raise typer.Exit(1)
+    return paths
+
+
 def _parse_tree_paths(df: pd.DataFrame) -> pd.DataFrame:
     """
     Parses lineage paths from a DataFrame and extracts clade information.
@@ -25,7 +43,6 @@ def _parse_tree_paths(df: pd.DataFrame) -> pd.DataFrame:
     """
     df = df.set_index("clade")
     df = df[~df.index.duplicated(keep="last")]
-    df["from_tree_root"] = df["from_tree_root"].fillna("")
     df["from_tree_root"] = df["from_tree_root"].apply(
         lambda x: x.replace(" ", "").strip(">").split(">")
     )
@@ -230,11 +247,11 @@ def build_barcode(
     `{prefix}-{lineage}` (just `{lineage}` with no prefix) with `_` replaced by `-`;
     a lineage named "unclassified" is dropped.
 
-    Exits if a position has two reference alleles, or if a lineage has two
-    alternative alleles at one position.
+    Exits if the file has no lineages, if a position has two reference alleles, or
+    if a lineage has two alternative alleles at one position.
     """
     log.debug(f"Reading lineage paths from: {lineage_paths_path}")
-    df = _parse_tree_paths(pd.read_csv(lineage_paths_path, sep="\t"))
+    df = _parse_tree_paths(read_lineage_paths(lineage_paths_path))
     if extra_mutations:
         # The reference-to-root mutations happen before the tree's own, so they go
         # first. (The barcode would be the same anywhere: it counts mutations.)
