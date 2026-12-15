@@ -406,8 +406,8 @@ def barcode(
     epilog=(
         "Example:\n\n"
         "    barcodeforge extract-auspice-data auspice.json \\\n"
-        "        --attributes country --output_tree_path tree.nwk \\\n"
-        "        --output_metadata_path metadata.tsv\n\n"
+        "        --attributes country --output-tree-path tree.nwk \\\n"
+        "        --output-metadata-path metadata.tsv\n\n"
         # Must stay unindented; see the comment on barcode's epilog.
         "This writes tree.nwk and metadata.tsv (columns: name, country). Without "
         "--attributes, the columns are taken from the attributes on the tree root."
@@ -424,12 +424,10 @@ def extract_auspice_data(
             help="Auspice JSON file, for example from a Nextstrain build.",
         ),
     ],
-    # These flags keep their underscores (Typer would otherwise turn `_` into `-`):
-    # Freyja-process-barcodes calls them by these exact names.
     output_metadata_path: Annotated[
         str,
         typer.Option(
-            "--output_metadata_path",
+            "--output-metadata-path",
             metavar="PATH",
             help="Path to save the metadata table (TSV format).",
         ),
@@ -437,7 +435,7 @@ def extract_auspice_data(
     output_tree_path: Annotated[
         str,
         typer.Option(
-            "--output_tree_path",
+            "--output-tree-path",
             metavar="PATH",
             help="Path to save the tree in Newick format.",
         ),
@@ -445,7 +443,7 @@ def extract_auspice_data(
     include_internal_nodes: Annotated[
         bool,
         typer.Option(
-            "--include_internal_nodes",
+            "--include-internal-nodes",
             help="Include internal nodes in the output tree.",
         ),
     ] = False,

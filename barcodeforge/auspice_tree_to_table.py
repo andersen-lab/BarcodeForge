@@ -182,7 +182,9 @@ def process_auspice_json(
     if not output_tree_path and not output_metadata_path:
         # This case should be handled by the CLI command to require at least one output.
         # However, a warning here is fine if called directly.
-        log.warning("No output requested. Use --output-tree and/or --output-metadata.")
+        log.warning(
+            "No output requested. Use --output-tree-path and/or --output-metadata-path."
+        )
 
 
 def _nodes(node: dict) -> Iterator[dict]:
