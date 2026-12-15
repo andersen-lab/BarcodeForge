@@ -183,9 +183,8 @@ def barcode(
             readable=True,
             rich_help_panel=ADVANCED_OPTIONS,
             help="The sequence ALIGNMENT was made against, if it isn't "
-            "BARCODE_REFERENCE. BARCODE_REFERENCE must then line up with the "
-            "alignment's columns (its row, if it is in the alignment). Neither may "
-            "have gaps.",
+            "BARCODE_REFERENCE. BARCODE_REFERENCE must then be as long, numbered the "
+            "same way, and neither may have gaps.",
         ),
     ] = None,
     tree_format: Annotated[
@@ -275,6 +274,9 @@ def barcode(
     # Show paths as written: "[...]" would otherwise be read as Rich markup.
     Console(markup=False, emoji=False).print(inputs)
 
+    # First, so bad references fail before anything runs.
+    check_references(barcode_reference_path, alignment_reference_path)
+
     os.makedirs(intermediate_dir, exist_ok=True)
     log.info(f"Intermediate files go in {intermediate_dir}/")
 
@@ -292,8 +294,6 @@ def barcode(
         os.path.join(intermediate_dir, "alignment_with_reference.fasta"),
     )
     # Before the slow steps, so bad inputs fail early.
-    if alignment_reference:
-        check_references(alignment_path, barcode_reference_path)
     check_headers(alignment_path, {alignment_reference_path, barcode_reference_path})
     vcf_path = run_fatovcf(alignment_path, workdir=intermediate_dir)
 

@@ -7,6 +7,7 @@ from Bio import SeqIO
 
 from barcodeforge.external_tools import (
     check_headers,
+    check_references,
     ensure_reference_is_first_in_alignment,
     run_subprocess_command,
 )
@@ -187,4 +188,39 @@ def test_check_headers_exits(tmp_path, caplog, alignment, reference, message):
     aln = _write(tmp_path / "aln.fasta", alignment)
     with pytest.raises(typer.Exit):
         check_headers(aln, {ref})
+    assert message in caplog.text
+
+
+@pytest.mark.parametrize(
+    "barcode_reference, alignment_reference",
+    [
+        ("AC-T", None),  # the same file: gaps are allowed, nothing is compared
+        ("ACGT", "TCGA"),
+    ],
+)
+def test_check_references(tmp_path, barcode_reference, alignment_reference):
+    barcode = _write(tmp_path / "barcode.fasta", f">b\n{barcode_reference}")
+    alignment = barcode
+    if alignment_reference:
+        alignment = _write(tmp_path / "alignment.fasta", f">a\n{alignment_reference}")
+    check_references(barcode, alignment)
+
+
+@pytest.mark.parametrize(
+    "barcode_reference, alignment_reference, message",
+    [
+        ("ACGT", "ACG", "'b' is 4 long, and the alignment reference 'a' is 3."),
+        ("AC-T", "ACGT", "The barcode reference 'b' has gaps."),
+        ("ACGT", "AC-T", "The alignment reference 'a' has gaps."),
+        ("ACGT\n>c\nACGT", "ACGT", "The barcode reference '"),
+        ("ACGT", "ACGT\n>c\nACGT", "The alignment reference '"),
+    ],
+)
+def test_check_references_exits(
+    tmp_path, caplog, barcode_reference, alignment_reference, message
+):
+    barcode = _write(tmp_path / "barcode.fasta", f">b\n{barcode_reference}")
+    alignment = _write(tmp_path / "alignment.fasta", f">a\n{alignment_reference}")
+    with pytest.raises(typer.Exit):
+        check_references(barcode, alignment)
     assert message in caplog.text
