@@ -6,6 +6,7 @@ import typer
 from Bio import SeqIO
 
 from barcodeforge.external_tools import (
+    check_headers,
     ensure_reference_is_first_in_alignment,
     run_subprocess_command,
 )
@@ -156,4 +157,34 @@ def test_ensure_reference_first_exits_on_bad_input(
     with pytest.raises(typer.Exit):
         ensure_reference_is_first_in_alignment(ref, aln, str(out))
     assert not out.exists()
+    assert message in caplog.text
+
+
+def test_check_headers_allows_a_reference_row_with_gaps_or_lowercase(tmp_path):
+    ref = _write(tmp_path / "ref.fasta", ">ref\nACT")
+    other = _write(tmp_path / "other.fasta", ">other\nTTTT")
+    aln = _write(tmp_path / "aln.fasta", ">ref\nac-t\n>seq1\nACGA")
+    check_headers(aln, {ref, other})
+
+
+@pytest.mark.parametrize(
+    "alignment, reference, message",
+    [
+        (
+            ">ref\nACGT\n>seq1\nACGA\n>seq1\nACGC",
+            ">ref\nACGT",
+            "The alignment has more than one sequence named 'seq1'.",
+        ),
+        (
+            ">seq1\nACGA\n>ref\nACGT",
+            ">ref\nACGG",
+            "The alignment's 'ref' and the one in",
+        ),
+    ],
+)
+def test_check_headers_exits(tmp_path, caplog, alignment, reference, message):
+    ref = _write(tmp_path / "ref.fasta", reference)
+    aln = _write(tmp_path / "aln.fasta", alignment)
+    with pytest.raises(typer.Exit):
+        check_headers(aln, {ref})
     assert message in caplog.text

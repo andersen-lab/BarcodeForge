@@ -92,7 +92,7 @@ def read_barcode(path):
         (["--version"], 0, f"barcodeforge version {__version__}"),
         (["--help"], 0, "--install-completion"),
         ([], 2, "extract-auspice-data"),  # no arguments: help
-        (["barcode", "--help"], 0, "REFERENCE_GENOME"),
+        (["barcode", "--help"], 0, "BARCODE_REFERENCE"),
     ],
 )
 def test_version_and_help(runner, args, exit_code, expected):
@@ -244,7 +244,7 @@ def test_barcode_command_output(runner, files, mocker):
         "[INFO] Step 3/7: Placing samples on the tree (usher)",
         "[INFO] Step 4/7: Annotating lineages on the tree (matUtils annotate)",
         "[INFO] Step 5/7: Extracting lineage paths (matUtils extract)",
-        "[INFO] Step 6/7: Finding mutations between the reference and the tree's root",
+        "[INFO] Step 6/7: Finding mutations between the barcode reference and the tree's root",
         "[INFO] Step 7/7: Building barcodes and plot",
     ]
     # Not the last line: matplotlib's warnings can follow it.
@@ -301,6 +301,83 @@ def test_barcode_command_puts_reference_first(runner, files, mocker, alignment):
         "lineageB,1.0,0.0,1.0,1.0,1.0\n"
         "lineage-C,0.0,0.0,0.0,0.0,1.0\n"
     )
+
+
+def test_barcode_command_with_alignment_reference(runner, files, mocker):
+    # The alignment was made against ref_genome_id. The barcode is relative to
+    # "other", which isn't in the tree.
+    Path("other.fasta").write_text(">other\nTGCTAGCTAGCTAGCT")
+    tools = fake_tools(mocker, sample_paths=ROOT_INFERRED)
+    args = ["barcode", "other.fasta", *BARCODE[2:]]
+    result = runner.invoke(
+        app,
+        [*args, "--alignment-reference", "reference.fasta"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+
+    # faToVcf gets the alignment as it is: ref_genome_id is first, and "other"
+    # isn't added.
+    assert tools.call_args_list[0].args[0][1] == "alignment.fasta"
+    # The root inferred from the samples has A at 1 and G at 16.
+    assert "Found 2 additional mutations to add to every lineage: T1A, T16G" in (
+        result.output
+    )
+    assert read_barcode("barcode.feather") == (
+        ",T1A,C3G,G6A,T8C,T16G\n"
+        "lineageA,0.0,1.0,0.0,0.0,1.0\n"
+        "lineageB,0.0,0.0,1.0,1.0,1.0\n"
+        "lineage-C,1.0,0.0,0.0,0.0,1.0\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "alignment_reference, barcode_reference, message",
+    [
+        # Not in the alignment, so it's added as the first row, gaps and all.
+        (
+            ">aln_ref\nAGCT-GCTAGCTAGCT",
+            ">other\nAGCTAGCTAGCTAGCT",
+            "The alignment reference 'aln_ref' has gaps in the alignment.",
+        ),
+        (
+            ">ref_genome_id\nAGCTAGCTAGCTAGCT",
+            ">other\nAGCT-GCTAGCTAGCT",
+            "The barcode reference 'other' has gaps in the alignment.",
+        ),
+        (
+            ">ref_genome_id\nAGCTAGCTAGCTAGCT",
+            ">other\nAGCTAGCTAGCTAGC",
+            "The barcode reference 'other' is 15 long, but the alignment is 16 wide.",
+        ),
+    ],
+)
+def test_barcode_command_rejects_bad_references(
+    runner, files, mocker, alignment_reference, barcode_reference, message
+):
+    Path("aln_ref.fasta").write_text(alignment_reference)
+    Path("other.fasta").write_text(barcode_reference)
+    tools = fake_tools(mocker)
+    args = ["barcode", "other.fasta", *BARCODE[2:]]
+    result = runner.invoke(app, [*args, "--alignment-reference", "aln_ref.fasta"])
+    assert result.exit_code == 1
+    assert f"[ERROR] {message}" in result.output
+    # It stops before faToVcf.
+    tools.assert_not_called()
+
+
+def test_barcode_command_rejects_references_with_one_header(runner, files, mocker):
+    # The barcode reference would be taken for the alignment reference's tip.
+    Path("other.fasta").write_text(">ref_genome_id\nTGCTAGCTAGCTAGCT")
+    tools = fake_tools(mocker)
+    args = ["barcode", "other.fasta", *BARCODE[2:]]
+    result = runner.invoke(app, [*args, "--alignment-reference", "reference.fasta"])
+    assert result.exit_code == 1
+    assert (
+        "[ERROR] The alignment's 'ref_genome_id' and the one in other.fasta are "
+        "different sequences"
+    ) in result.output
+    tools.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -13,6 +13,8 @@ from rich.table import Table
 from . import __version__
 from .auspice_tree_to_table import process_auspice_json
 from .external_tools import (
+    check_headers,
+    check_references,
     ensure_reference_is_first_in_alignment,
     run_fatovcf,
     run_matutils_annotate,
@@ -129,14 +131,14 @@ ADVANCED_OPTIONS = "Advanced options"
     )
 )
 def barcode(
-    reference_genome: Annotated[
+    barcode_reference: Annotated[
         Path,
         typer.Argument(
-            metavar="REFERENCE_GENOME",
+            metavar="BARCODE_REFERENCE",
             exists=True,
             dir_okay=False,
             readable=True,
-            help="Reference genome (FASTA).",
+            help="The sequence the barcode's mutations are relative to (FASTA).",
         ),
     ],
     alignment: Annotated[
@@ -146,8 +148,9 @@ def barcode(
             exists=True,
             dir_okay=False,
             readable=True,
-            help="Sequences aligned to the reference (FASTA). The reference is added "
-            "as the first sequence if it is missing.",
+            help="Sequences aligned to BARCODE_REFERENCE, or to --alignment-reference "
+            "if given (FASTA). That reference is added as the first sequence if it is "
+            "missing.",
         ),
     ],
     tree: Annotated[
@@ -170,6 +173,21 @@ def barcode(
             help="Tab-separated file with no header: lineage name, then sample name.",
         ),
     ],
+    alignment_reference: Annotated[
+        Path | None,
+        typer.Option(
+            "--alignment-reference",
+            metavar="FASTA",
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            rich_help_panel=ADVANCED_OPTIONS,
+            help="The sequence ALIGNMENT was made against, if it isn't "
+            "BARCODE_REFERENCE. BARCODE_REFERENCE must then line up with the "
+            "alignment's columns (its row, if it is in the alignment). Neither may "
+            "have gaps.",
+        ),
+    ] = None,
     tree_format: Annotated[
         TreeFormat | None,
         typer.Option(
@@ -233,7 +251,8 @@ def barcode(
 ):
     """Process barcode data, including VCF generation, tree formatting, USHER placement, matUtils annotation, and matUtils extraction."""
     # The pipeline below works with string paths.
-    reference_genome_path = str(reference_genome)
+    barcode_reference_path = str(barcode_reference)
+    alignment_reference_path = str(alignment_reference or barcode_reference)
     alignment_path = str(alignment)
     tree_path = str(tree)
     lineages_path = str(lineages)
@@ -245,7 +264,9 @@ def barcode(
     inputs.add_column()
     # Wrap long paths instead of cutting them off with "…".
     inputs.add_column(overflow="fold")
-    inputs.add_row("Reference genome", reference_genome_path)
+    inputs.add_row("Barcode reference", barcode_reference_path)
+    if alignment_reference:
+        inputs.add_row("Alignment reference", alignment_reference_path)
     inputs.add_row("Alignment", alignment_path)
     inputs.add_row("Tree", tree_path)
     inputs.add_row("Lineages", lineages_path)
@@ -266,10 +287,14 @@ def barcode(
     log_step(2, "Calling variants from the alignment (faToVcf)")
     # faToVcf takes the first sequence as the reference.
     alignment_path = ensure_reference_is_first_in_alignment(
-        reference_genome_path,
+        alignment_reference_path,
         alignment_path,
         os.path.join(intermediate_dir, "alignment_with_reference.fasta"),
     )
+    # Before the slow steps, so bad inputs fail early.
+    if alignment_reference:
+        check_references(alignment_path, barcode_reference_path)
+    check_headers(alignment_path, {alignment_reference_path, barcode_reference_path})
     vcf_path = run_fatovcf(alignment_path, workdir=intermediate_dir)
 
     log_step(3, "Placing samples on the tree (usher)")
@@ -298,8 +323,10 @@ def barcode(
         auspice_json_path=auspice_json_path,
     )
 
-    log_step(6, "Finding mutations between the reference and the tree's root")
-    root_muts = root_mutations(sample_paths_path, reference_genome_path, alignment_path)
+    log_step(6, "Finding mutations between the barcode reference and the tree's root")
+    root_muts = root_mutations(
+        sample_paths_path, barcode_reference_path, alignment_path
+    )
 
     log_step(7, "Building barcodes and plot")
     base_name = f"{clean_prefix}-barcode" if clean_prefix else "barcode"

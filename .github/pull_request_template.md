@@ -14,7 +14,7 @@ Closes #
 ## Does this change the generated barcodes?
 
 - [ ] No
-- [ ] Yes: describe how, and update the `barcode.csv` of each case in `tests/data/rsv-a/` whose barcode changes, so CI's barcode jobs match. For each case, run the command in the "Make the barcode" step with that case's reference (the `barcode` job's matrix in `.github/workflows/python-test.yml` lists them), then convert its Feather output:
+- [ ] Yes: describe how, and update the `barcode.csv` of each case in `tests/data/rsv-a/` whose barcode changes, so CI's barcode jobs match. For each case, run the command in the "Make the barcode" step with that case's reference, and its `--alignment-reference` if it has one (the `barcode` job's matrix in `.github/workflows/python-test.yml` lists them), then convert its Feather output:
   `python -c 'import pandas as pd; pd.read_feather("RSVa-barcode.feather").set_index("index").rename_axis(None).to_csv("tests/data/rsv-a/<case>/barcode.csv")'`
 
 ## Testing

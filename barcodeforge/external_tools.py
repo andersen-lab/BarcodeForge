@@ -151,6 +151,67 @@ def ensure_reference_is_first_in_alignment(
     return output_alignment_path
 
 
+def check_references(alignment_path: str, barcode_reference_path: str) -> None:
+    """For --alignment-reference. Exits unless the alignment's first sequence (the
+    alignment reference) and the barcode reference both have no gaps, and the
+    barcode reference is as long as the alignment.
+
+    faToVcf numbers positions by its reference's bases, and step 6 compares the
+    barcode reference with the tree's root column by column. With no gaps in
+    either, alignment columns are positions in both references.
+    """
+    first = next(SeqIO.parse(alignment_path, "fasta"))
+    try:
+        barcode_ref = SeqIO.read(barcode_reference_path, "fasta")
+    except ValueError as e:
+        log.error(
+            f"Barcode reference '{barcode_reference_path}' must contain exactly one "
+            f"sequence ({e})."
+        )
+        raise typer.Exit(1)
+    for kind, record in (("alignment", first), ("barcode", barcode_ref)):
+        if "-" in record.seq:
+            log.error(
+                f"The {kind} reference '{record.id}' has gaps in the alignment. "
+                "Positions would differ between the two references."
+            )
+            raise typer.Exit(1)
+    if len(barcode_ref.seq) != len(first.seq):
+        log.error(
+            f"The barcode reference '{barcode_ref.id}' is {len(barcode_ref.seq)} "
+            f"long, but the alignment is {len(first.seq)} wide. With "
+            "--alignment-reference, it must line up with the alignment's columns."
+        )
+        raise typer.Exit(1)
+
+
+def check_headers(alignment_path: str, reference_paths: set[str]) -> None:
+    """Exits if two different sequences have the same header: two rows of the
+    alignment, or a reference and the alignment's row with its header (gaps and case
+    aside). The alignment reference is a row by now, so this includes both
+    references having one header. Samples and the barcode reference are found by
+    header, so the wrong sequence would be used.
+    """
+
+    def bases(record):
+        return str(record.seq).replace("-", "").upper()
+
+    references = [(path, SeqIO.read(path, "fasta")) for path in reference_paths]
+    seen = set()
+    for row in SeqIO.parse(alignment_path, "fasta"):
+        if row.id in seen:
+            log.error(f"The alignment has more than one sequence named '{row.id}'.")
+            raise typer.Exit(1)
+        seen.add(row.id)
+        for path, ref in references:
+            if ref.id == row.id and bases(ref) != bases(row):
+                log.error(
+                    f"The alignment's '{row.id}' and the one in {path} are different "
+                    "sequences (gaps and case aside). Give them different headers."
+                )
+                raise typer.Exit(1)
+
+
 def run_fatovcf(alignment_path: str, workdir: str) -> str:
     """Calls variants in the alignment against its first sequence. Returns the VCF."""
     vcf_path = os.path.join(workdir, "aligned.vcf")
