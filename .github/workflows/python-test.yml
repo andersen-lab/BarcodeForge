@@ -8,8 +8,13 @@ on:
 permissions:
   contents: read
     
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   testsuite:
+    # main's ruleset requires these job names.
     name: Test Package (Python ${{ matrix.python-version }} | ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -19,7 +24,6 @@ jobs:
         python-version: [ "3.11", "3.12", "3.13", "3.14" ]
       
     steps:
-      # Downloads a copy of the code in your repository before running CI tests
       - name: Check out repository code
         uses: actions/checkout@v7
 
@@ -27,9 +31,76 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
 
-      # usher (with matUtils) and faToVcf are only on bioconda. pixi installs them as
-      # global tools and puts them on PATH; BarcodeForge itself is installed with pip.
+      - name: Install
+        run: pip install '.[dev-requirements,test-requirements]'
+
+      - name: Type check
+        run: ty check --python "$(which python)"
+
+      - name: Test
+        run: pytest -vvv --tb=short
+
+  barcode:
+    name: Barcode (Python ${{ matrix.python-version }} | ${{ matrix.case }} | tree.${{ matrix.tree }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: [ "3.11", "3.12", "3.13", "3.14" ]
+        case:
+          - reroot-to-alignment-reference
+          - reroot-to-non-alignment-reference
+          - reference-not-in-tree
+        tree: [ nwk, nexus ]
+        exclude:
+          - { tree: nexus, python-version: "3.11" }
+          - { tree: nexus, python-version: "3.12" }
+          - { tree: nexus, python-version: "3.13" }
+        # All cases share aligned.fasta, made against the case 1 reference. Only case 1
+        # needs no root mutations: its barcode reference is the alignment reference.
+        include:
+          - case: reroot-to-alignment-reference
+            placement-log: to the start of a copy of the alignment
+            root-log: is present in sample mutations file.
+            root-mutations-log: No additional mutations found
+          - case: reroot-to-non-alignment-reference
+            alignment-reference: tests/data/rsv-a/reroot-to-alignment-reference/reference.fasta
+            placement-log: to the start of a copy of the alignment
+            root-log: is present in sample mutations file.
+            root-mutations-log: additional mutations to add to every lineage
+          - case: reference-not-in-tree
+            alignment-reference: tests/data/rsv-a/reroot-to-alignment-reference/reference.fasta
+            placement-log: to the start of a copy of the alignment
+            root-log: not present in sample mutations file. Inferring root sequence.
+            root-mutations-log: additional mutations to add to every lineage
+    # shell: bash adds -o pipefail, so a barcodeforge failure isn't hidden by tee.
+    defaults:
+      run:
+        shell: bash
+    env:
+      REFERENCE: tests/data/rsv-a/${{ matrix.case }}/reference.fasta
+      ALIGNMENT_REFERENCE: ${{ matrix.alignment-reference }}
+      ALIGNMENT: tests/data/rsv-a/aligned.fasta
+      TREE: tests/data/rsv-a/tree.${{ matrix.tree }}
+      LINEAGES: tests/data/rsv-a/lineages.tsv
+      EXPECTED_BARCODE: tests/data/rsv-a/${{ matrix.case }}/barcode.csv
+      PLACEMENT_LOG: ${{ matrix.placement-log }}
+      ROOT_LOG: ${{ matrix.root-log }}
+      ROOT_MUTATIONS_LOG: ${{ matrix.root-mutations-log }}
+
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
       - name: Install usher and faToVcf with pixi
         uses: prefix-dev/setup-pixi@v0.11.3
         with:
@@ -37,28 +108,42 @@ jobs:
           global-environments: |
             usher --channel conda-forge --channel bioconda
             ucsc-fatovcf --channel conda-forge --channel bioconda
-          # No global-cache: a restored cache brings back the environments but not the
-          # executables in ~/.pixi/bin, and pixi then skips re-exposing them. Installing
-          # both tools without the cache takes about 5 seconds.
+          # No global-cache: pixi doesn't put cached tools back on PATH.
 
       - name: Install
-        run: pip install '.[dev-requirements,test-requirements]'
+        run: pip install .
 
-      # ty needs the installed dependencies to resolve imports, so it runs here rather
-      # than in the lint job. The target Python version is set in pyproject.toml.
-      - name: Type check
-        run: ty check --python "$(which python)"
-
-      - name: Test
-        run: pytest -vvv --tb=short
-
-      - name: Run barcode generation test
+      - name: Make the barcode
         run: |
-          barcodeforge --debug barcode barcodeforge/assets/reference.fasta barcodeforge/assets/aligned.fasta barcodeforge/assets/tree.nwk barcodeforge/assets/lineages.tsv --matutils-overlap 0.8 --threads 4 --prefix RSVa
-          # The expected barcode is stored as CSV so changes to it show in PR diffs.
-          # Feather bytes can differ between pyarrow versions, so compare as CSV.
+          # --alignment-reference only when the matrix sets it.
+          barcodeforge --debug barcode "$REFERENCE" "$ALIGNMENT" "$TREE" "$LINEAGES" \
+            ${ALIGNMENT_REFERENCE:+--alignment-reference "$ALIGNMENT_REFERENCE"} \
+            --matutils-overlap 0.8 --threads 4 --prefix RSVa | tee barcode.log
+
+      - name: Check where the reference was put, how the root was found, and the root mutations
+        run: |
+          for line in "$PLACEMENT_LOG" "$ROOT_LOG" "$ROOT_MUTATIONS_LOG"; do
+            grep -F -- "$line" barcode.log || (echo "The log should say: $line" && exit 1)
+          done
+
+      - name: Compare the barcode with the expected one
+        run: |
+          # Compared as CSV, since Feather bytes can differ between pyarrow versions.
           python -c 'import pandas as pd; pd.read_feather("RSVa-barcode.feather").set_index("index").rename_axis(None).to_csv("RSVa-barcode.csv")'
-          diff -q RSVa-barcode.csv barcodeforge/assets/RSVa-barcode.csv || (echo "Files are not identical!" && exit 1)
+          diff -q RSVa-barcode.csv "$EXPECTED_BARCODE" || (echo "Files are not identical!" && exit 1)
+
+  # The one barcode check for main's ruleset to require. always() makes it fail, not
+  # skip (which counts as passing), when a barcode job fails.
+  barcode-result:
+    name: Barcode result
+    needs: barcode
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that every barcode job passed
+        env:
+          RESULT: ${{ needs.barcode.result }}
+        run: test "$RESULT" = success
 
   lint:
     runs-on: ubuntu-latest
