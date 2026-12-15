@@ -116,7 +116,8 @@ jobs:
       - name: Make the barcode
         run: |
           # --alignment-reference only when the matrix sets it.
-          barcodeforge --debug barcode "$REFERENCE" "$ALIGNMENT" "$TREE" "$LINEAGES" \
+          barcodeforge --debug barcode "$REFERENCE" "$TREE" \
+            --alignment "$ALIGNMENT" --lineages "$LINEAGES" \
             ${ALIGNMENT_REFERENCE:+--alignment-reference "$ALIGNMENT_REFERENCE"} \
             --matutils-overlap 0.8 --threads 4 --prefix RSVa | tee barcode.log
 
