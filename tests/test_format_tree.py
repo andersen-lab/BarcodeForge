@@ -31,6 +31,9 @@ NEWICK = "(A:0.1,(B:0.2,C:0.3):0.4);"
         ("in.NEWICK", NEWICK, None, NEWICK + "\n"),
         # dendropy quotes labels with underscores; the output has no quotes.
         ("in.nwk", "(seq_1,'seq 2');", None, "(seq_1,seq_2);\n"),
+        # A rooted tree: no "[&R]", which usher would read as part of A's name.
+        ("in.nexus", NEXUS.replace("tree1 =", "tree1 = [&R]"), None, "(A,(B,C));\n"),
+        ("in.nwk", "[&R] " + NEWICK, None, NEWICK + "\n"),
     ],
 )
 def test_write_newick(tmp_path, name, content, tree_format, expected):

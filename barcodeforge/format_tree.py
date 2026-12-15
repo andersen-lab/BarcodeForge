@@ -62,8 +62,11 @@ def write_newick(
             f"Check the file or --tree-format. Details: {e}"
         )
         raise typer.Exit(1) from e
-    # dendropy quotes labels that contain underscores; usher wants them bare.
-    newick = re.sub(r"['\"]", "", tree.as_string(schema="newick"))
+    # dendropy quotes labels that contain underscores; usher wants them bare. Without
+    # suppress_rooting, a rooted tree starts with "[&R] ", which usher reads as part
+    # of the first tip's name.
+    newick = tree.as_string(schema="newick", suppress_rooting=True)
+    newick = re.sub(r"['\"]", "", newick)
     Path(output_path).write_text(newick)
 
 
