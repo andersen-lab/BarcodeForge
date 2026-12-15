@@ -554,6 +554,12 @@ def test_barcode_command_with_a_mat_skips_unused_options(runner, mat, mocker):
             {"lineage_paths": "clade\troot_id\tfrom_tree_root\n"},
             "matUtils found no lineages on the tree.",
         ),
+        # The tree's G1T doesn't start from the reference's A at 1: it was built on
+        # another reference.
+        (
+            {"lineage_paths": "clade\troot_id\tfrom_tree_root\nL1\tnode_2\tG1T\n"},
+            "The tree's mutations don't start from the barcode reference's bases",
+        ),
     ],
 )
 def test_barcode_command_with_a_mat_exits(runner, mat, mocker, tool_kwargs, message):

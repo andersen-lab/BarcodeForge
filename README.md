@@ -75,4 +75,4 @@ A mutation-annotated tree (`.pb`, or `--tree-format mat`; a compressed `.pb.gz` 
 barcodeforge barcode reference.fasta tree.pb --prefix RSVa
 ```
 
-The tree's lineage annotations are used as they are. To replace them, or if the tree has more than one set (like the public SARS-CoV-2 tree's Nextstrain clades and Pango lineages), pass `--lineages lineages.tsv`. If the tree wasn't built on the barcode reference, give the sequence it was built on with `--alignment-reference`, as for an alignment.
+The tree's lineage annotations are used as they are. To replace them, or if the tree has more than one set (like the public SARS-CoV-2 tree's Nextstrain clades and Pango lineages), pass `--lineages lineages.tsv`. If the tree wasn't built on the barcode reference, give the sequence it was built on with `--alignment-reference`, as for an alignment. BarcodeForge stops with an error if the tree's mutations don't start from the barcode reference's bases.

@@ -24,7 +24,7 @@ from .external_tools import (
 )
 from .format_tree import TreeFormat, resolve_format, write_newick
 from .generate_barcodes import build_barcode
-from .mat import check_one_annotation_set
+from .mat import check_one_annotation_set, check_paths_start_from_reference
 from .plot_barcode import plot_barcode
 from .ref_muts import root_mutations
 
@@ -376,6 +376,12 @@ def barcode(
     root_muts = root_mutations(
         sample_paths_path, barcode_reference_path, alignment_reference_path
     )
+    if is_mat:
+        # usher numbered the Newick route's tree on the alignment reference. A
+        # mutation-annotated tree may have been built on another reference.
+        check_paths_start_from_reference(
+            lineage_paths_path, barcode_reference_path, root_muts
+        )
 
     log_step(7, "Building barcodes and plot")
     base_name = f"{clean_prefix}-barcode" if clean_prefix else "barcode"
