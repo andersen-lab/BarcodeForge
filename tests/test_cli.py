@@ -13,7 +13,8 @@ from typer.testing import CliRunner
 from barcodeforge import __version__
 from barcodeforge.cli import ColorFormatter, app, setup_logging
 
-BARCODE = ["barcode", "reference.fasta", "alignment.fasta", "tree.nwk", "lineages.tsv"]
+INPUTS = ["--alignment", "alignment.fasta", "--lineages", "lineages.tsv"]
+BARCODE = ["barcode", "reference.fasta", "tree.nwk", *INPUTS]
 WORKDIR = "barcodeforge_workdir"
 
 
@@ -181,7 +182,9 @@ def test_barcode_command_gives_usher_a_newick_tree(
     Path(tree).write_text(content)
     tools = fake_tools(mocker)
     result = runner.invoke(
-        app, [*BARCODE[:3], tree, BARCODE[4], *options], catch_exceptions=False
+        app,
+        ["barcode", "reference.fasta", tree, *INPUTS, *options],
+        catch_exceptions=False,
     )
     assert result.exit_code == 0, result.output
     usher = tools.call_args_list[1].args[0]
@@ -397,8 +400,8 @@ def test_barcode_command_rejects_references_with_one_header(runner, files, mocke
 @pytest.mark.parametrize(
     "position, value, message",
     [
-        (2, "missing.fasta", "Invalid value for 'ALIGNMENT'"),
-        (3, ".", "is a directory"),
+        (4, "missing.fasta", "Invalid value for '--alignment'"),
+        (2, ".", "is a directory"),
     ],
 )
 def test_barcode_command_rejects_bad_paths(runner, files, position, value, message):
@@ -407,6 +410,15 @@ def test_barcode_command_rejects_bad_paths(runner, files, position, value, messa
     result = runner.invoke(app, args)
     assert result.exit_code == 2
     assert message in result.output
+
+
+@pytest.mark.parametrize("missing", ["--alignment", "--lineages"])
+def test_barcode_command_needs_alignment_and_lineages(runner, files, missing):
+    i = INPUTS.index(missing)
+    args = ["barcode", "reference.fasta", "tree.nwk", *INPUTS[:i], *INPUTS[i + 2 :]]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert f"Missing option '{missing}'" in result.output
 
 
 @pytest.mark.parametrize(
@@ -420,7 +432,7 @@ def test_barcode_command_errors_exit_1(runner, files, mocker, tree, options, mes
     # Library errors exit 1 without "Aborted." (which typer.Abort printed).
     fake_tools(mocker)
     Path("tree.txt").write_text("(A,B);")
-    result = runner.invoke(app, [*BARCODE[:3], tree, BARCODE[4], *options])
+    result = runner.invoke(app, ["barcode", "reference.fasta", tree, *INPUTS, *options])
     assert result.exit_code == 1
     assert message in result.output
     assert "Aborted" not in result.output

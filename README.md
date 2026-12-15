@@ -60,7 +60,7 @@ To enable tab completion for your shell, run `barcodeforge --install-completion`
 For example, to generate a barcode:
 
 ```
-barcodeforge barcode reference.fasta aligned.fasta tree.nwk lineages.tsv --threads 4 --prefix RSVa
+barcodeforge barcode reference.fasta tree.nwk --alignment aligned.fasta --lineages lineages.tsv --threads 4 --prefix RSVa
 ```
 
 The barcode's mutations are relative to the first file, the barcode reference. If the alignment was made against a different sequence, give that sequence with `--alignment-reference`. The barcode reference must then be as long, numbered the same way, and neither may have gaps, so a position is the same in both. To check a barcode reference, align it with `mafft --keeplength --add barcode_reference.fasta aligned.fasta`: its row should have no gaps and be identical to the sequence, so nothing was cut out.

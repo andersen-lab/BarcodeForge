@@ -124,8 +124,9 @@ ADVANCED_OPTIONS = "Advanced options"
         # last paragraph must stay unindented: Typer removes the indent shared by
         # every line after the first.
         "Example:\n\n"
-        "    barcodeforge barcode reference.fasta aligned.fasta tree.nwk \\\n"
-        "        lineages.tsv --threads 4 --prefix RSVa\n\n"
+        "    barcodeforge barcode reference.fasta tree.nwk \\\n"
+        "        --alignment aligned.fasta --lineages lineages.tsv \\\n"
+        "        --threads 4 --prefix RSVa\n\n"
         "This writes RSVa-barcode.feather, RSVa-barcode_plot.pdf and auspice_tree.json. "
         "Other intermediate files go in barcodeforge_workdir/."
     )
@@ -141,18 +142,6 @@ def barcode(
             help="The sequence the barcode's mutations are relative to (FASTA).",
         ),
     ],
-    alignment: Annotated[
-        Path,
-        typer.Argument(
-            metavar="ALIGNMENT",
-            exists=True,
-            dir_okay=False,
-            readable=True,
-            help="Sequences aligned to BARCODE_REFERENCE, or to --alignment-reference "
-            "if given (FASTA). That reference is added as the first sequence if it is "
-            "missing.",
-        ),
-    ],
     tree: Annotated[
         Path,
         typer.Argument(
@@ -163,10 +152,24 @@ def barcode(
             help="Tree of the sequences (Newick or Nexus).",
         ),
     ],
+    alignment: Annotated[
+        Path,
+        typer.Option(
+            "--alignment",
+            metavar="FASTA",
+            exists=True,
+            dir_okay=False,
+            readable=True,
+            help="Sequences aligned to BARCODE_REFERENCE, or to --alignment-reference "
+            "if given. That reference is added as the first sequence if it is "
+            "missing.",
+        ),
+    ],
     lineages: Annotated[
         Path,
-        typer.Argument(
-            metavar="LINEAGES",
+        typer.Option(
+            "--lineages",
+            metavar="TSV",
             exists=True,
             dir_okay=False,
             readable=True,
@@ -182,7 +185,7 @@ def barcode(
             dir_okay=False,
             readable=True,
             rich_help_panel=ADVANCED_OPTIONS,
-            help="The sequence ALIGNMENT was made against, if it isn't "
+            help="The sequence --alignment was made against, if it isn't "
             "BARCODE_REFERENCE. BARCODE_REFERENCE must then be as long, numbered the "
             "same way, and neither may have gaps.",
         ),
