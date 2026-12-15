@@ -27,53 +27,28 @@ def _extract_mutations(sample):
 
 
 def _reverse_mutations_to_root(muts):
-    """Reverse the mutations to the root node."""
-    root_muts = {}
-    if not muts:
-        return root_muts
+    """{position: (tip base, root base)} for each position the path changes."""
+    bases = {}
     for value in muts.values():
         for i in value:
             nuc_loc = int(i[1:-1])
-            # Here the tip mutations are reversed to the root node.
-            # The base is the nucleotide of the tip node.
-            if nuc_loc in root_muts:
-                root_muts[nuc_loc]["mut"] = i[0]
-            else:
-                root_muts[nuc_loc] = {
-                    "base": i[-1],
-                    "mut": i[0],
-                }
-    return root_muts
+            # The path is reversed, so the first mutation seen at a position leaves
+            # the tip's base, and the last one starts from the root's.
+            tip_base = bases[nuc_loc][0] if nuc_loc in bases else i[-1]
+            bases[nuc_loc] = (tip_base, i[0])
+    return bases
 
 
-def _compare_sequences(ref, root):
-    """Compare the root sequence to the mutated sequence."""
-    additional_muts = {}
-    for i, nuc in enumerate(
-        zip(
-            ref.seq,
-            root,
-        )
-    ):
-        ref_nuc = nuc[0].upper()
-        root_nuc = nuc[1].upper()
-        # Ns, other ambiguous bases (like R) and gaps aren't mutations.
-        if ref_nuc != root_nuc and ref_nuc in "ACGT" and root_nuc in "ACGT":
-            additional_muts[i + 1] = {"ref": ref_nuc, "root": root_nuc}
-    return additional_muts
-
-
-def _sanitize_mutation_data(mutations):
-    tmp_mutations = {}
-    for i in mutations:
-        # Note: Insertions and deletions are not included in the additional mutations list
-        if "-" in mutations[i]["root"] or "-" in mutations[i]["ref"]:
-            continue
-        # NOTE: Reversions are not included in the additional mutations list
-        if mutations[i]["ref"] == mutations[i]["root"]:
-            continue
-        tmp_mutations[i] = mutations[i]
-    return tmp_mutations
+def _snps(bases) -> list[str]:
+    """Mutations such as "T1A" from {position: (reference base, root base)}, where
+    both bases are A, C, G or T (case aside) and differ: gaps, Ns, other ambiguous
+    bases and reversions are left out."""
+    snps = []
+    for position, (ref_base, root_base) in bases.items():
+        ref_base, root_base = ref_base.upper(), root_base.upper()
+        if ref_base != root_base and ref_base in "ACGT" and root_base in "ACGT":
+            snps.append(f"{ref_base}{position}{root_base}")
+    return snps
 
 
 def root_mutations(
@@ -96,25 +71,16 @@ def root_mutations(
     path = sample_muts_df.loc[sample_muts_df["sample"] == ref.id]
     if not path.empty:
         log.debug(f"Reference {ref.id} is present in sample mutations file.")
-        reversed_muts = _reverse_mutations_to_root(_extract_mutations(path.iloc[0]))
-        # "base" is the reference's base and "mut" the root's.
-        additional_muts = {
-            pos: {"ref": m["base"], "root": m["mut"]}
-            for pos, m in reversed_muts.items()
-        }
-        log.debug(
-            f"Additional mutations derived from reference {ref.id}: {additional_muts}"
-        )
+        bases = _reverse_mutations_to_root(_extract_mutations(path.iloc[0]))
     else:
         aln_ref = SeqIO.read(alignment_reference_path, "fasta")
         log.info(
             f"Barcode reference {ref.id} isn't a sample in the tree, so it's compared "
             f"with {aln_ref.id}, the sequence the tree's mutations are numbered on."
         )
-        additional_muts = _compare_sequences(ref, str(aln_ref.seq))
+        bases = dict(enumerate(zip(str(ref.seq), str(aln_ref.seq)), start=1))
 
-    additional_muts = _sanitize_mutation_data(additional_muts)
-    mutations = [f"{m['ref']}{pos}{m['root']}" for pos, m in additional_muts.items()]
+    mutations = _snps(bases)
     if mutations:
         log.info(
             f"Found {len(mutations)} additional mutations to add to every lineage: "

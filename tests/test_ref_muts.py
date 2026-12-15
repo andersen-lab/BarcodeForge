@@ -34,6 +34,12 @@ def _root_mutations(
             ALIGNMENT_REFERENCE,
             ["T1A", "T7C"],
         ),
+        # An ambiguous base on its path (R at 1) is left out, as when comparing.
+        (
+            "ref_genome_id\tnode_1:R1T,C7T \n",
+            ALIGNMENT_REFERENCE,
+            ["T7C"],
+        ),
         # A mutation and its reversion on its path cancel out.
         ("ref_genome_id\tnode_1:A1T ref_genome_id:T1A \n", ALIGNMENT_REFERENCE, []),
         # It isn't a sample: it's compared with the alignment reference.
