@@ -18,4 +18,5 @@ global-exclude .DS_Store
 prune .git
 prune __pycache__
 prune *.egg-info
-prune barcodeforge/assets
+# Test data (tests/data) is only for CI, not the package.
+prune tests/data
