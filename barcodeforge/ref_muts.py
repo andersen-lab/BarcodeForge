@@ -3,7 +3,6 @@ import re
 from collections import OrderedDict
 
 import pandas as pd
-import typer
 from Bio import SeqIO
 
 log = logging.getLogger(__name__)
@@ -47,13 +46,6 @@ def _reverse_mutations_to_root(muts):
     return root_muts
 
 
-def _construct_root_sequence(root_muts, seq):
-    """Generate the root sequence."""
-    for key, value in root_muts.items():
-        seq.seq = seq.seq[: int(key) - 1] + value["mut"] + seq.seq[int(key) :]
-    return seq
-
-
 def _compare_sequences(ref, root):
     """Compare the root sequence to the mutated sequence."""
     additional_muts = {}
@@ -63,35 +55,12 @@ def _compare_sequences(ref, root):
             root,
         )
     ):
-        ref_nuc = nuc[0]
-        root_nuc = nuc[1]
-        if (
-            ref_nuc.upper() != root_nuc.upper()
-            and ref_nuc.upper() != "N"
-            and root_nuc.upper() != "N"
-        ):
-            additional_muts[i + 1] = {"ref": ref_nuc.upper(), "root": root_nuc.upper()}
+        ref_nuc = nuc[0].upper()
+        root_nuc = nuc[1].upper()
+        # Ns, other ambiguous bases (like R) and gaps aren't mutations.
+        if ref_nuc != root_nuc and ref_nuc in "ACGT" and root_nuc in "ACGT":
+            additional_muts[i + 1] = {"ref": ref_nuc, "root": root_nuc}
     return additional_muts
-
-
-# generate a consensus root sequence
-def _derive_root_sequence(root_seqs):
-    """Generate a consensus root sequence."""
-    if not root_seqs:
-        log.error(
-            "Cannot infer a root sequence: none of the samples in the mutations "
-            "file were found in the alignment FASTA."
-        )
-        raise typer.Exit(1)
-    # for each position in the sequence get the most common nucleotide and add it to the consensus sequence
-    consensus_root = ""
-    for i in range(len(root_seqs[0].seq)):
-        nucs = [seq.seq[i] for seq in root_seqs]
-        candidates = [x for x in nucs if x.upper() in ["A", "T", "C", "G"]]
-        if not candidates:
-            candidates = nucs
-        consensus_root += max(sorted(set(candidates)), key=candidates.count)
-    return consensus_root
 
 
 def _sanitize_mutation_data(mutations):
@@ -108,39 +77,26 @@ def _sanitize_mutation_data(mutations):
 
 
 def root_mutations(
-    sample_paths_path: str, reference_fasta_path: str, alignment_path: str
+    sample_paths_path: str, barcode_reference_path: str, alignment_reference_path: str
 ) -> list[str]:
-    """Finds the SNPs between the reference and the tree's root, such as ["T1A"]
-    (reference base, position, root base). Every lineage's path from the root needs
-    them to be a path from the reference.
+    """Finds the SNPs between the barcode reference and the alignment reference, the
+    sequence the tree's mutations are numbered on, such as ["T1A"] (barcode reference
+    base, position, alignment reference base). Every lineage's path from the tree's
+    root needs them to be a path from the barcode reference.
 
-    If the reference is a sample in `sample_paths_path` (`matUtils extract -S`), the
-    root comes from reversing its path. Otherwise the root is the consensus of the
-    samples' sequences in the alignment, each with its path reversed. Indels, and
-    positions where either base is N, are left out.
-
-    Exits if the root has to be inferred and no sample is in the alignment.
+    If the barcode reference is a sample in `sample_paths_path` (`matUtils extract
+    -S`), they come from reversing its path. Otherwise the two references are
+    compared position by position. Positions where either base isn't A, C, G or T
+    (indels, Ns and other ambiguous bases), and reversions, are left out. Only the
+    sample paths and the two references are used, not the alignment.
     """
     sample_muts_df = _load_sample_mutations(sample_paths_path)
-    seqs = SeqIO.to_dict(SeqIO.parse(alignment_path, "fasta"))
-    ref = SeqIO.read(reference_fasta_path, "fasta")
+    ref = SeqIO.read(barcode_reference_path, "fasta")
 
-    sample_ids = set(sample_muts_df["sample"])
-    missing_count = len(sample_ids - set(seqs.keys()))
-    if missing_count:
-        total_count = len(sample_ids)
-        log.warning(
-            f"{missing_count} out of {total_count} samples ({missing_count / total_count:.1%}) were not found in the FASTA file."
-        )
-
-    # if reference in the sample mutations file, use that as the root
-    if sample_muts_df[sample_muts_df["sample"] == ref.id].shape[0] > 0:
+    path = sample_muts_df.loc[sample_muts_df["sample"] == ref.id]
+    if not path.empty:
         log.debug(f"Reference {ref.id} is present in sample mutations file.")
-        reversed_muts = _reverse_mutations_to_root(
-            _extract_mutations(
-                sample_muts_df[sample_muts_df["sample"] == ref.id].iloc[0]
-            )
-        )
+        reversed_muts = _reverse_mutations_to_root(_extract_mutations(path.iloc[0]))
         # "base" is the reference's base and "mut" the root's.
         additional_muts = {
             pos: {"ref": m["base"], "root": m["mut"]}
@@ -149,31 +105,13 @@ def root_mutations(
         log.debug(
             f"Additional mutations derived from reference {ref.id}: {additional_muts}"
         )
-    # else generate the root sequence
     else:
-        log.warning(
-            f"Reference {ref.id} not present in sample mutations file. Inferring root sequence."
+        aln_ref = SeqIO.read(alignment_reference_path, "fasta")
+        log.info(
+            f"Barcode reference {ref.id} isn't a sample in the tree, so it's compared "
+            f"with {aln_ref.id}, the sequence the tree's mutations are numbered on."
         )
-        # Pre‑filter samples with non‑null mutations
-        valid = sample_muts_df.loc[
-            sample_muts_df["mutations"].notnull(), ["sample", "mutations"]
-        ]
-        root_seqs = []
-
-        for sample_id, muts_str in valid.itertuples(index=False, name=None):
-            # build root mutations and fetch the sequence by direct dict lookup
-            root_muts = _reverse_mutations_to_root(
-                _extract_mutations({"mutations": muts_str})
-            )
-            seq = seqs.get(sample_id, None)
-            if seq is None:
-                # The warning above already gives the count.
-                log.debug(f"Sample {sample_id} not found in FASTA file. Skipping.")
-                continue
-            root_seqs.append(_construct_root_sequence(root_muts, seq))
-
-        root = _derive_root_sequence(root_seqs)
-        additional_muts = _compare_sequences(ref, root)
+        additional_muts = _compare_sequences(ref, str(aln_ref.seq))
 
     additional_muts = _sanitize_mutation_data(additional_muts)
     mutations = [f"{m['ref']}{pos}{m['root']}" for pos, m in additional_muts.items()]
@@ -183,5 +121,5 @@ def root_mutations(
             f"{', '.join(mutations)}"
         )
     else:
-        log.warning("No additional mutations found to add to lineage paths.")
+        log.info("No additional mutations found to add to lineage paths.")
     return mutations

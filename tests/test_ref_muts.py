@@ -1,22 +1,24 @@
 import logging
 
 import pytest
-import typer
 
 from barcodeforge.ref_muts import root_mutations
 
 REFERENCE = ">ref_genome_id\nAGCTAGCTAGCTAGCT"
-ALIGNMENT = (
-    ">seq1\nAGCTAGCTAGCTAGCT\n>seq2\nAGCTAGCTAGCTCGCT\n>seq3\nAGCTAGCTAGCTAGGT\n"
-)
+# The sequence the tree's mutations are numbered on. It has C at 13 and G at 16.
+ALIGNMENT_REFERENCE = ">aln_ref\nAGCTAGCTAGCTCGCG"
+# The barcode reference isn't a sample in this tree.
+OTHER_SAMPLES = "seq1\tnode_1:G16T seq1:A9C \n"
 
 
-def _root_mutations(tmp_path, sample_paths, alignment=ALIGNMENT):
+def _root_mutations(
+    tmp_path, sample_paths, alignment_reference=ALIGNMENT_REFERENCE, reference=REFERENCE
+):
     """Runs root_mutations on a samplePaths.txt (in `matUtils extract -S` format)."""
     files = {
         "samplePaths.txt": sample_paths,
-        "reference.fasta": REFERENCE,
-        "alignment.fasta": alignment,
+        "reference.fasta": reference,
+        "alignment_reference.fasta": alignment_reference,
     }
     for name, text in files.items():
         (tmp_path / name).write_text(text)
@@ -24,60 +26,71 @@ def _root_mutations(tmp_path, sample_paths, alignment=ALIGNMENT):
 
 
 @pytest.mark.parametrize(
-    "sample_paths, alignment, expected",
+    "sample_paths, alignment_reference, expected",
     [
-        # The reference is a sample: its path from the root, reversed.
+        # The barcode reference is a sample: its path from the root, reversed.
         (
             "seq1\tnode_1:A1T \nref_genome_id\tnode_1:A1T,C7T \n",
-            ALIGNMENT,
+            ALIGNMENT_REFERENCE,
             ["T1A", "T7C"],
         ),
-        # A mutation and its reversion on the reference's path cancel out.
-        ("ref_genome_id\tnode_1:A1T ref_genome_id:T1A \n", ALIGNMENT, []),
-        # The reference isn't a sample: the root is the consensus of the samples
-        # with their paths reversed, here G at 16.
-        (
-            (
-                "seq1\tnode_1:G16T seq1:A9C \nseq2\tnode_1:G16T node_2:A13C \n"
-                "seq3\tnode_1:G16T node_3:C15G \n"
-            ),
-            ALIGNMENT,
-            ["T16G"],
-        ),
-        # Indels (the - at 3) and Ns (at 9) are left out.
-        (
-            "seq1\tnode_1:G16T \nseq2\tnode_1:G16T \n",
-            ">seq1\nAG-TAGCTNGCTAGCT\n>seq2\nAG-TAGCTNGCTAGCT\n",
-            ["T16G"],
-        ),
-        ("seq1\tnode_1:A9C \n", ALIGNMENT, []),
+        # A mutation and its reversion on its path cancel out.
+        ("ref_genome_id\tnode_1:A1T ref_genome_id:T1A \n", ALIGNMENT_REFERENCE, []),
+        # It isn't a sample: it's compared with the alignment reference.
+        (OTHER_SAMPLES, ALIGNMENT_REFERENCE, ["A13C", "T16G"]),
+        # Positions where either base isn't A, C, G or T (N at 2, - at 4, R at 13)
+        # are left out; lowercase is the same base.
+        (OTHER_SAMPLES, ">aln_ref\naNC-AGCTAGCTRGCG", ["T16G"]),
+        # The alignment reference is the barcode reference: nothing to add.
+        (OTHER_SAMPLES, REFERENCE, []),
     ],
 )
-def test_root_mutations(tmp_path, sample_paths, alignment, expected):
-    assert _root_mutations(tmp_path, sample_paths, alignment) == expected
+def test_root_mutations(tmp_path, sample_paths, alignment_reference, expected):
+    assert _root_mutations(tmp_path, sample_paths, alignment_reference) == expected
 
 
-def test_root_mutations_logs_missing_samples(tmp_path, caplog):
+def test_root_mutations_skips_ambiguous_barcode_reference_bases(tmp_path):
+    # R (A or G) at 16 isn't a mutation to G.
+    reference = ">ref_genome_id\nAGCTAGCTAGCTAGCR"
+    assert _root_mutations(tmp_path, OTHER_SAMPLES, reference=reference) == ["A13C"]
+
+
+@pytest.mark.parametrize(
+    "sample_paths, logged",
+    [
+        (
+            "ref_genome_id\tnode_1:A1T \n",
+            ("DEBUG", "Reference ref_genome_id is present in sample mutations file."),
+        ),
+        (
+            OTHER_SAMPLES,
+            (
+                "INFO",
+                (
+                    "Barcode reference ref_genome_id isn't a sample in the tree, so it's "
+                    "compared with aln_ref, the sequence the tree's mutations are "
+                    "numbered on."
+                ),
+            ),
+        ),
+    ],
+)
+def test_root_mutations_logs_how(tmp_path, caplog, sample_paths, logged):
     caplog.set_level(logging.DEBUG, logger="barcodeforge")
-    sample_paths = "seq1\tnode_1:G16T \nmissing\tnode_1:G16T \n"
-    assert _root_mutations(tmp_path, sample_paths) == ["T16G"]
+    _root_mutations(tmp_path, sample_paths)
     log = [(r.levelname, r.getMessage()) for r in caplog.records]
-    assert (
-        "WARNING",
-        "1 out of 2 samples (50.0%) were not found in the FASTA file.",
-    ) in log
-    assert (
-        "WARNING",
-        "Reference ref_genome_id not present in sample mutations file. Inferring root sequence.",
-    ) in log
-    assert ("DEBUG", "Sample missing not found in FASTA file. Skipping.") in log
-    assert (
-        "INFO",
-        "Found 1 additional mutations to add to every lineage: T16G",
-    ) in log
+    assert logged in log
 
 
-def test_root_mutations_exits_without_samples_in_alignment(tmp_path, caplog):
-    with pytest.raises(typer.Exit):
-        _root_mutations(tmp_path, "other\tnode_1:A9C \n")
-    assert "none of the samples in the mutations file were found" in caplog.text
+def test_root_mutations_logs_the_mutations(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="barcodeforge")
+    _root_mutations(tmp_path, OTHER_SAMPLES)
+    assert "Found 2 additional mutations to add to every lineage: A13C, T16G" in (
+        caplog.messages
+    )
+
+
+def test_root_mutations_reads_no_alignment_reference_if_reference_is_a_sample(tmp_path):
+    # Reading this empty alignment reference would raise, but it isn't needed.
+    sample_paths = "ref_genome_id\tnode_1:A1T \n"
+    assert _root_mutations(tmp_path, sample_paths, "") == ["T1A"]
