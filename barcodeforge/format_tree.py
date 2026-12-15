@@ -1,4 +1,5 @@
-"""Writes a Newick or Nexus tree file as the plain Newick that usher reads."""
+"""Works out a tree file's format, and writes a Newick or Nexus tree as the plain
+Newick that usher reads."""
 
 import logging
 import os
@@ -16,34 +17,33 @@ log = logging.getLogger(__name__)
 class TreeFormat(StrEnum):
     """Tree file formats accepted by `--tree-format`.
 
-    Members are plain strings ("newick", "nexus"), so they can be passed straight to
-    dendropy and compared with string literals.
+    Members are plain strings ("newick", "nexus", "mat"), so they compare with string
+    literals, and the Newick and Nexus ones can be passed straight to dendropy.
     """
 
     NEWICK = "newick"
     NEXUS = "nexus"
+    MAT = "mat"  # an UShER mutation-annotated tree, as usher writes
 
 
 EXTENSIONS = {
     ".nwk": TreeFormat.NEWICK,
     ".newick": TreeFormat.NEWICK,
     ".nexus": TreeFormat.NEXUS,
+    ".pb": TreeFormat.MAT,
 }
 
 
 def write_newick(
-    tree_path: Path | str, output_path: Path | str, tree_format: str | None = None
+    tree_path: Path | str, output_path: Path | str, tree_format: TreeFormat
 ) -> None:
     """Writes the tree at `tree_path` to `output_path` as Newick, with no quotes.
 
-    The format is `tree_format` (case-insensitive), or else comes from the extension:
-    .nwk and .newick are Newick, .nexus is Nexus. Internal node labels are dropped;
-    leaf labels keep their case and underscores.
+    `tree_format` is Newick or Nexus, as `resolve_format` gives it. Internal node
+    labels are dropped; leaf labels keep their case and underscores.
 
-    Exits if the extension is unknown and no format is given, or if the file can't
-    be read as a tree in that format.
+    Exits if the file can't be read as a tree in that format.
     """
-    tree_format = _resolve_format(str(tree_path), tree_format)
     try:
         tree = dendropy.Tree.get_from_path(
             str(tree_path),
@@ -70,7 +70,13 @@ def write_newick(
     Path(output_path).write_text(newick)
 
 
-def _resolve_format(tree_path: str, tree_format: str | None) -> TreeFormat:
+def resolve_format(tree_path: str, tree_format: str | None) -> TreeFormat:
+    """The format of the tree at `tree_path`: `tree_format` (case-insensitive), or
+    else from the extension (.nwk, .newick, .nexus, .pb). Exits if the tree is a
+    .pb.gz, or if the extension is unknown and no format is given."""
+    if tree_path.lower().endswith(".pb.gz"):
+        log.error(f"'{tree_path}': .pb.gz isn't supported. Use an uncompressed .pb.")
+        raise typer.Exit(1)
     if tree_format:
         resolved = TreeFormat(tree_format.lower())
     else:
@@ -80,7 +86,7 @@ def _resolve_format(tree_path: str, tree_format: str | None) -> TreeFormat:
                 f"Unknown tree format for file '{tree_path}'. Extension '{ext}' is not recognized."
             )
             log.error(
-                "Please specify the format using --tree-format ('newick' or 'nexus')."
+                "Please specify the format using --tree-format ('newick', 'nexus' or 'mat')."
             )
             raise typer.Exit(1)
         resolved = EXTENSIONS[ext.lower()]

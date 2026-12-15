@@ -19,10 +19,12 @@ from .external_tools import (
     run_fatovcf,
     run_matutils_annotate,
     run_matutils_extract,
+    run_matutils_summary,
     run_usher,
 )
-from .format_tree import TreeFormat, write_newick
+from .format_tree import TreeFormat, resolve_format, write_newick
 from .generate_barcodes import build_barcode
+from .mat import check_one_annotation_set
 from .plot_barcode import plot_barcode
 from .ref_muts import root_mutations
 
@@ -123,11 +125,12 @@ ADVANCED_OPTIONS = "Advanced options"
         # Example lines are kept short so Rich doesn't wrap them in 80 columns. The
         # last paragraph must stay unindented: Typer removes the indent shared by
         # every line after the first.
-        "Example:\n\n"
+        "Examples:\n\n"
         "    barcodeforge barcode reference.fasta tree.nwk \\\n"
         "        --alignment aligned.fasta --lineages lineages.tsv \\\n"
         "        --threads 4 --prefix RSVa\n\n"
-        "This writes RSVa-barcode.feather, RSVa-barcode_plot.pdf and auspice_tree.json. "
+        "    barcodeforge barcode reference.fasta tree.pb --prefix RSVa\n\n"
+        "Both write RSVa-barcode.feather, RSVa-barcode_plot.pdf and auspice_tree.json. "
         "Other intermediate files go in barcodeforge_workdir/."
     )
 )
@@ -149,11 +152,12 @@ def barcode(
             exists=True,
             dir_okay=False,
             readable=True,
-            help="Tree of the sequences (Newick or Nexus).",
+            help="Tree of the sequences: Newick, Nexus, or an UShER "
+            "mutation-annotated tree (.pb).",
         ),
     ],
     alignment: Annotated[
-        Path,
+        Path | None,
         typer.Option(
             "--alignment",
             metavar="FASTA",
@@ -161,21 +165,24 @@ def barcode(
             dir_okay=False,
             readable=True,
             help="Sequences aligned to BARCODE_REFERENCE, or to --alignment-reference "
-            "if given. That reference is added as the first sequence if it is "
-            "missing.",
+            "if given. Required for Newick and Nexus trees; not used with a "
+            "mutation-annotated tree. That reference is added as the first sequence "
+            "if it is missing.",
         ),
-    ],
+    ] = None,
     lineages: Annotated[
-        Path,
+        Path | None,
         typer.Option(
             "--lineages",
             metavar="TSV",
             exists=True,
             dir_okay=False,
             readable=True,
-            help="Tab-separated file with no header: lineage name, then sample name.",
+            help="Tab-separated file with no header: lineage name, then sample name. "
+            "Required for Newick and Nexus trees. A mutation-annotated tree can use "
+            "its own lineage annotations instead.",
         ),
-    ],
+    ] = None,
     alignment_reference: Annotated[
         Path | None,
         typer.Option(
@@ -185,9 +192,10 @@ def barcode(
             dir_okay=False,
             readable=True,
             rich_help_panel=ADVANCED_OPTIONS,
-            help="The sequence --alignment was made against, if it isn't "
-            "BARCODE_REFERENCE. BARCODE_REFERENCE must then be as long, numbered the "
-            "same way, and neither may have gaps.",
+            help="The sequence the tree is numbered on, if it isn't "
+            "BARCODE_REFERENCE: the one --alignment was made against, or a "
+            "mutation-annotated tree was built on. BARCODE_REFERENCE must then be as "
+            "long, numbered the same way, and neither may have gaps.",
         ),
     ] = None,
     tree_format: Annotated[
@@ -196,7 +204,8 @@ def barcode(
             "-t",
             "--tree-format",
             case_sensitive=False,
-            help="Specify the format of the tree file (newick or nexus)",
+            help="Specify the format of the tree file (newick, nexus or mat). By "
+            "default it's taken from the file extension.",
         ),
     ] = None,
     usher_args: Annotated[
@@ -206,7 +215,8 @@ def barcode(
             "--usher-args",
             metavar="TEXT",
             rich_help_panel=ADVANCED_OPTIONS,
-            help="Additional arguments to pass to usher (e.g., '-U -l'). Quote multiple arguments.",
+            help="Additional arguments to pass to usher (e.g., '-U -l'). Quote multiple "
+            "arguments. Not used with a mutation-annotated tree.",
         ),
     ] = "",
     threads: Annotated[
@@ -228,7 +238,8 @@ def barcode(
             max=1.0,
             metavar="FLOAT",
             rich_help_panel=ADVANCED_OPTIONS,
-            help="Value for --set-overlap in matUtils annotate.",
+            help="Value for --set-overlap in matUtils annotate, which runs when "
+            "--lineages is given.",
         ),
     ] = 0,
     prefix: Annotated[
@@ -251,13 +262,11 @@ def barcode(
         ),
     ] = 100,
 ):
-    """Process barcode data, including VCF generation, tree formatting, USHER placement, matUtils annotation, and matUtils extraction."""
+    """Process barcode data, including VCF generation, tree formatting, USHER placement, matUtils annotation, and matUtils extraction. An UShER mutation-annotated tree already has its samples placed, so it goes straight to matUtils and doesn't need an alignment."""
     # The pipeline below works with string paths.
     barcode_reference_path = str(barcode_reference)
     alignment_reference_path = str(alignment_reference or barcode_reference)
-    alignment_path = str(alignment)
     tree_path = str(tree)
-    lineages_path = str(lineages)
     clean_prefix = prefix.strip()
     intermediate_dir = "barcodeforge_workdir"
     auspice_json_path = "auspice_tree.json"
@@ -269,13 +278,32 @@ def barcode(
     inputs.add_row("Barcode reference", barcode_reference_path)
     if alignment_reference:
         inputs.add_row("Alignment reference", alignment_reference_path)
-    inputs.add_row("Alignment", alignment_path)
+    if alignment:
+        inputs.add_row("Alignment", str(alignment))
     inputs.add_row("Tree", tree_path)
-    inputs.add_row("Lineages", lineages_path)
+    if lineages:
+        inputs.add_row("Lineages", str(lineages))
     if clean_prefix:
         inputs.add_row("Lineage prefix", clean_prefix)
     # Show paths as written: "[...]" would otherwise be read as Rich markup.
     Console(markup=False, emoji=False).print(inputs)
+
+    resolved_tree_format = resolve_format(tree_path, tree_format)
+    is_mat = resolved_tree_format == TreeFormat.MAT
+    if is_mat:
+        for name, value in (("--alignment", alignment), ("--usher-args", usher_args)):
+            if value:
+                log.warning(
+                    f"{name} isn't used with a mutation-annotated tree. Skipping it."
+                )
+        if matutils_overlap and lineages is None:
+            log.warning("--matutils-overlap is only used with --lineages. Skipping it.")
+    else:
+        for name, value in (("--alignment", alignment), ("--lineages", lineages)):
+            if value is None:
+                raise typer.BadParameter(
+                    f"{name} is required with a {resolved_tree_format} tree."
+                )
 
     # First, so bad references fail before anything runs.
     check_references(barcode_reference_path, alignment_reference_path)
@@ -283,44 +311,62 @@ def barcode(
     os.makedirs(intermediate_dir, exist_ok=True)
     log.info(f"Intermediate files go in {intermediate_dir}/")
 
-    # First, so a bad tree fails before faToVcf runs.
-    log_step(1, "Preparing the tree")
-    newick_path = os.path.join(intermediate_dir, "converted_tree.nwk")
-    write_newick(tree_path, newick_path, tree_format)
-    log.debug(f"Wrote the Newick tree to {newick_path}")
+    if is_mat:
+        # usher writes a mutation-annotated tree, so this one starts at step 4.
+        log.info(
+            "The tree is mutation-annotated, with its samples placed already, so "
+            "steps 1-3 (tree, faToVcf and usher) are skipped."
+        )
+        tree_pb_path = tree_path
+    else:
+        # First, so a bad tree fails before faToVcf runs.
+        log_step(1, "Preparing the tree")
+        newick_path = os.path.join(intermediate_dir, "converted_tree.nwk")
+        write_newick(tree_path, newick_path, resolved_tree_format)
+        log.debug(f"Wrote the Newick tree to {newick_path}")
 
-    log_step(2, "Calling variants from the alignment (faToVcf)")
-    # faToVcf takes the first sequence as the reference.
-    alignment_path = ensure_reference_is_first_in_alignment(
-        alignment_reference_path,
-        alignment_path,
-        os.path.join(intermediate_dir, "alignment_with_reference.fasta"),
-    )
-    # Before the slow steps, so bad inputs fail early.
-    check_headers(alignment_path, {alignment_reference_path, barcode_reference_path})
-    vcf_path = run_fatovcf(alignment_path, workdir=intermediate_dir)
+        log_step(2, "Calling variants from the alignment (faToVcf)")
+        # faToVcf takes the first sequence as the reference.
+        alignment_path = ensure_reference_is_first_in_alignment(
+            alignment_reference_path,
+            str(alignment),
+            os.path.join(intermediate_dir, "alignment_with_reference.fasta"),
+        )
+        # Before the slow steps, so bad inputs fail early.
+        check_headers(
+            alignment_path, {alignment_reference_path, barcode_reference_path}
+        )
+        vcf_path = run_fatovcf(alignment_path, workdir=intermediate_dir)
 
-    log_step(3, "Placing samples on the tree (usher)")
-    tree_pb_path = run_usher(
-        newick_path,
-        vcf_path,
-        workdir=intermediate_dir,
-        threads=threads,
-        usher_args=usher_args,
-    )
+        log_step(3, "Placing samples on the tree (usher)")
+        tree_pb_path = run_usher(
+            newick_path,
+            vcf_path,
+            workdir=intermediate_dir,
+            threads=threads,
+            usher_args=usher_args,
+        )
 
-    log_step(4, "Annotating lineages on the tree (matUtils annotate)")
-    annotated_pb_path = run_matutils_annotate(
-        tree_pb_path,
-        lineages_path,
-        workdir=intermediate_dir,
-        overlap=matutils_overlap,
-        threads=threads,
-    )
+    # Always for a Newick or Nexus tree; a mutation-annotated tree can use its own.
+    if lineages:
+        log_step(4, "Annotating lineages on the tree (matUtils annotate)")
+        tree_pb_path = run_matutils_annotate(
+            tree_pb_path,
+            str(lineages),
+            workdir=intermediate_dir,
+            overlap=matutils_overlap,
+            threads=threads,
+        )
+    else:
+        log_step(4, "Checking the tree's lineage annotations (matUtils summary)")
+        sample_clades_path = run_matutils_summary(
+            tree_pb_path, workdir=intermediate_dir, threads=threads
+        )
+        check_one_annotation_set(sample_clades_path)
 
     log_step(5, "Extracting lineage paths (matUtils extract)")
     lineage_paths_path, sample_paths_path = run_matutils_extract(
-        annotated_pb_path,
+        tree_pb_path,
         workdir=intermediate_dir,
         threads=threads,
         auspice_json_path=auspice_json_path,

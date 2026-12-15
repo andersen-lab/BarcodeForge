@@ -241,11 +241,12 @@ def run_usher(
 def run_matutils_annotate(
     tree_pb_path: str, lineages_path: str, workdir: str, overlap: float, threads: int
 ) -> str:
-    """Puts the lineages on the tree's nodes. Returns the annotated tree. `overlap`
-    is matUtils annotate's --set-overlap."""
+    """Puts the lineages on the tree's nodes, replacing any it already has. Returns
+    the annotated tree. `overlap` is matUtils annotate's --set-overlap."""
     annotated_pb_path = os.path.join(workdir, "annotated_tree.pb")
     run_subprocess_command(
         ["matUtils", "annotate"]
+        + ["--clear-current"]
         + ["--set-overlap", str(overlap)]
         + ["-i", tree_pb_path]
         + ["-c", lineages_path]
@@ -274,3 +275,17 @@ def run_matutils_extract(
         error_message_prefix="Error running matUtils extract",
     )
     return lineage_paths_path, sample_paths_path
+
+
+def run_matutils_summary(tree_pb_path: str, workdir: str, threads: int) -> str:
+    """Writes each sample's lineage in every set of lineage annotations on the tree
+    (a header row, then one column per set). Returns that file."""
+    sample_clades_path = os.path.join(workdir, "sample_clades.tsv")
+    run_subprocess_command(
+        ["matUtils", "summary"]
+        + ["-i", tree_pb_path]
+        + ["-C", sample_clades_path]
+        + ["-T", str(threads)],
+        error_message_prefix="Error running matUtils summary",
+    )
+    return sample_clades_path

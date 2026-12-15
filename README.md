@@ -63,4 +63,16 @@ For example, to generate a barcode:
 barcodeforge barcode reference.fasta tree.nwk --alignment aligned.fasta --lineages lineages.tsv --threads 4 --prefix RSVa
 ```
 
+`--alignment` and `--lineages` are required for Newick and Nexus trees.
+
 The barcode's mutations are relative to the first file, the barcode reference. If the alignment was made against a different sequence, give that sequence with `--alignment-reference`. The barcode reference must then be as long, numbered the same way, and neither may have gaps, so a position is the same in both. To check a barcode reference, align it with `mafft --keeplength --add barcode_reference.fasta aligned.fasta`: its row should have no gaps and be identical to the sequence, so nothing was cut out.
+
+### From an UShER mutation-annotated tree
+
+A mutation-annotated tree (`.pb`, or `--tree-format mat`; a compressed `.pb.gz` isn't supported) already has its samples placed, so BarcodeForge skips faToVcf and usher, and needs no alignment:
+
+```
+barcodeforge barcode reference.fasta tree.pb --prefix RSVa
+```
+
+The tree's lineage annotations are used as they are. To replace them, or if the tree has more than one set (like the public SARS-CoV-2 tree's Nextstrain clades and Pango lineages), pass `--lineages lineages.tsv`. If the tree wasn't built on the barcode reference, give the sequence it was built on with `--alignment-reference`, as for an alignment.
