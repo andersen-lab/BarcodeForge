@@ -74,7 +74,7 @@ jobs:
           - case: reference-not-in-tree
             alignment-reference: tests/data/rsv-a/reroot-to-alignment-reference/reference.fasta
             placement-log: to the start of a copy of the alignment
-            root-log: not present in sample mutations file. Inferring root sequence.
+            root-log: "isn't a sample in the tree, so it's compared with hRSV/A/England/397/2017,"
             root-mutations-log: additional mutations to add to every lineage
     # shell: bash adds -o pipefail, so a barcodeforge failure isn't hidden by tee.
     defaults:

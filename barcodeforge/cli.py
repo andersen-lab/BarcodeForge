@@ -325,7 +325,7 @@ def barcode(
 
     log_step(6, "Finding mutations between the barcode reference and the tree's root")
     root_muts = root_mutations(
-        sample_paths_path, barcode_reference_path, alignment_path
+        sample_paths_path, barcode_reference_path, alignment_reference_path
     )
 
     log_step(7, "Building barcodes and plot")

@@ -157,8 +157,8 @@ def check_references(alignment_path: str, barcode_reference_path: str) -> None:
     barcode reference is as long as the alignment.
 
     faToVcf numbers positions by its reference's bases, and step 6 compares the
-    barcode reference with the tree's root column by column. With no gaps in
-    either, alignment columns are positions in both references.
+    barcode reference with the alignment reference position by position. With no
+    gaps in either, alignment columns are positions in both references.
     """
     first = next(SeqIO.parse(alignment_path, "fasta"))
     try:

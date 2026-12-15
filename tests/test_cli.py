@@ -29,7 +29,8 @@ def runner(monkeypatch):
 
 @pytest.fixture
 def files(tmp_path, monkeypatch):
-    """Writes the inputs named in BARCODE to a temp dir and runs the test there."""
+    """Writes the inputs named in BARCODE, and an alignment reference, to a temp dir
+    and runs the test there."""
     monkeypatch.chdir(tmp_path)
     Path("reference.fasta").write_text(">ref_genome_id\nAGCTAGCTAGCTAGCT")
     Path("alignment.fasta").write_text(
@@ -37,6 +38,8 @@ def files(tmp_path, monkeypatch):
         ">seq2\nAGCTAGCTAGCTCGCT\n>seq3\nAGCTAGCTAGCTAGGT"
     )
     Path("tree.nwk").write_text("((seq1:0.1,seq2:0.1):0.05,seq3:0.15);")
+    # It has G at 16, where the reference has T.
+    Path("alignment_reference.fasta").write_text(">aln_ref\nAGCTAGCTAGCTAGCG")
     Path("lineages.tsv").write_text(
         "clade\tsequences\nlineageA\tseq1,seq2\nlineageB\tseq3"
     )
@@ -57,11 +60,20 @@ REFERENCE_IN_TREE = (
     "seq3\tnode_1:A1T node_3:G6A,T8C seq3:C15G \n"
     "ref_genome_id\tnode_1:A1T,C7T \n"
 )
-# The reference isn't in the tree; the root inferred from the samples has G at 16.
-ROOT_INFERRED = (
+# The reference isn't a sample in the tree, so it's compared with the alignment
+# reference.
+REFERENCE_NOT_IN_TREE = (
     "seq1\tnode_1:G16T seq1:A9C \n"
     "seq2\tnode_1:G16T node_2:A13C \n"
     "seq3\tnode_1:G16T node_3:C15G \n"
+)
+# The barcode from LINEAGE_PATHS when nothing is added: with REFERENCE_NOT_IN_TREE
+# and no alignment reference, the reference is compared with itself.
+NO_ROOT_MUTATIONS_BARCODE = (
+    ",A1T,C3G,G6A,T8C\n"
+    "lineageA,1.0,1.0,0.0,0.0\n"
+    "lineageB,1.0,0.0,1.0,1.0\n"
+    "lineage-C,0.0,0.0,0.0,0.0\n"
 )
 
 
@@ -203,10 +215,11 @@ def test_barcode_command_gives_usher_a_newick_tree(
                 "RSVa-lineage-C,1.0,0.0,0.0,1.0,0.0\n"
             ),
         ),
-        # Every lineage gets T16G.
+        (REFERENCE_NOT_IN_TREE, [], "barcode.feather", NO_ROOT_MUTATIONS_BARCODE),
+        # Every lineage gets T16G, from the alignment reference.
         (
-            ROOT_INFERRED,
-            [],
+            REFERENCE_NOT_IN_TREE,
+            ["--alignment-reference", "alignment_reference.fasta"],
             "barcode.feather",
             (
                 ",A1T,C3G,G6A,T8C,T16G\n"
@@ -284,7 +297,7 @@ def test_barcode_command_without_mutations_skips_plot(runner, files, mocker):
 )
 def test_barcode_command_puts_reference_first(runner, files, mocker, alignment):
     Path("alignment.fasta").write_text(alignment)
-    tools = fake_tools(mocker, sample_paths=ROOT_INFERRED)
+    tools = fake_tools(mocker, sample_paths=REFERENCE_NOT_IN_TREE)
     result = runner.invoke(app, BARCODE, catch_exceptions=False)
     assert result.exit_code == 0, result.output
 
@@ -295,19 +308,14 @@ def test_barcode_command_puts_reference_first(runner, files, mocker, alignment):
     ids = [r.id for r in SeqIO.parse(corrected, "fasta")]
     assert ids == ["ref_genome_id", "seq1", "seq2", "seq3"]
     # The same barcode as with the reference first.
-    assert read_barcode("barcode.feather") == (
-        ",A1T,C3G,G6A,T8C,T16G\n"
-        "lineageA,1.0,1.0,0.0,0.0,1.0\n"
-        "lineageB,1.0,0.0,1.0,1.0,1.0\n"
-        "lineage-C,0.0,0.0,0.0,0.0,1.0\n"
-    )
+    assert read_barcode("barcode.feather") == NO_ROOT_MUTATIONS_BARCODE
 
 
 def test_barcode_command_with_alignment_reference(runner, files, mocker):
     # The alignment was made against ref_genome_id. The barcode is relative to
     # "other", which isn't in the tree.
     Path("other.fasta").write_text(">other\nTGCTAGCTAGCTAGCT")
-    tools = fake_tools(mocker, sample_paths=ROOT_INFERRED)
+    tools = fake_tools(mocker, sample_paths=REFERENCE_NOT_IN_TREE)
     args = ["barcode", "other.fasta", *BARCODE[2:]]
     result = runner.invoke(
         app,
@@ -319,15 +327,15 @@ def test_barcode_command_with_alignment_reference(runner, files, mocker):
     # faToVcf gets the alignment as it is: ref_genome_id is first, and "other"
     # isn't added.
     assert tools.call_args_list[0].args[0][1] == "alignment.fasta"
-    # The root inferred from the samples has A at 1 and G at 16.
-    assert "Found 2 additional mutations to add to every lineage: T1A, T16G" in (
+    # "other" is compared with ref_genome_id, which has A at 1.
+    assert "Found 1 additional mutations to add to every lineage: T1A" in (
         result.output
     )
     assert read_barcode("barcode.feather") == (
-        ",T1A,C3G,G6A,T8C,T16G\n"
-        "lineageA,0.0,1.0,0.0,0.0,1.0\n"
-        "lineageB,0.0,0.0,1.0,1.0,1.0\n"
-        "lineage-C,1.0,0.0,0.0,0.0,1.0\n"
+        ",T1A,C3G,G6A,T8C\n"
+        "lineageA,0.0,1.0,0.0,0.0\n"
+        "lineageB,0.0,0.0,1.0,1.0\n"
+        "lineage-C,1.0,0.0,0.0,0.0\n"
     )
 
 
