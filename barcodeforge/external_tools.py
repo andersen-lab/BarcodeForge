@@ -103,15 +103,7 @@ def ensure_reference_is_first_in_alignment(
         typer.Exit: If the alignment is empty, or the reference genome length
             does not match the aligned sequence length.
     """
-    try:
-        ref = SeqIO.read(reference_genome_path, "fasta")
-    except ValueError as e:
-        # SeqIO.read raises ValueError if the file has zero or more than one record.
-        log.error(
-            f"Reference genome '{reference_genome_path}' must contain exactly one "
-            f"sequence ({e})."
-        )
-        raise typer.Exit(1)
+    ref = SeqIO.read(reference_genome_path, "fasta")
     records = list(SeqIO.parse(alignment_path, "fasta"))
 
     if not records:
@@ -151,36 +143,43 @@ def ensure_reference_is_first_in_alignment(
     return output_alignment_path
 
 
-def check_references(alignment_path: str, barcode_reference_path: str) -> None:
-    """For --alignment-reference. Exits unless the alignment's first sequence (the
-    alignment reference) and the barcode reference both have no gaps, and the
-    barcode reference is as long as the alignment.
+def check_references(
+    barcode_reference_path: str, alignment_reference_path: str
+) -> None:
+    """Exits unless each reference file has one sequence and, if they're different
+    files (--alignment-reference), neither has gaps and they're the same length.
 
-    faToVcf numbers positions by its reference's bases, and step 6 compares the
-    barcode reference with the alignment reference position by position. With no
-    gaps in either, alignment columns are positions in both references.
+    The tree's mutations are numbered on the alignment reference, and step 6
+    compares the barcode reference with it position by position, so a position must
+    be the same in both.
     """
-    first = next(SeqIO.parse(alignment_path, "fasta"))
-    try:
-        barcode_ref = SeqIO.read(barcode_reference_path, "fasta")
-    except ValueError as e:
-        log.error(
-            f"Barcode reference '{barcode_reference_path}' must contain exactly one "
-            f"sequence ({e})."
-        )
-        raise typer.Exit(1)
-    for kind, record in (("alignment", first), ("barcode", barcode_ref)):
-        if "-" in record.seq:
+
+    def read(path: str, kind: str):
+        try:
+            return SeqIO.read(path, "fasta")
+        except ValueError as e:
+            # SeqIO.read raises ValueError if the file has zero or more than one record.
             log.error(
-                f"The {kind} reference '{record.id}' has gaps in the alignment. "
-                "Positions would differ between the two references."
+                f"The {kind} reference '{path}' must contain exactly one sequence ({e})."
             )
             raise typer.Exit(1)
-    if len(barcode_ref.seq) != len(first.seq):
+
+    barcode_ref = read(barcode_reference_path, "barcode")
+    if alignment_reference_path == barcode_reference_path:
+        return
+    aln_ref = read(alignment_reference_path, "alignment")
+    for kind, record in (("barcode", barcode_ref), ("alignment", aln_ref)):
+        if "-" in str(record.seq):
+            log.error(
+                f"The {kind} reference '{record.id}' has gaps. Positions would differ "
+                "between the two references."
+            )
+            raise typer.Exit(1)
+    if len(barcode_ref) != len(aln_ref):
         log.error(
-            f"The barcode reference '{barcode_ref.id}' is {len(barcode_ref.seq)} "
-            f"long, but the alignment is {len(first.seq)} wide. With "
-            "--alignment-reference, it must line up with the alignment's columns."
+            f"The barcode reference '{barcode_ref.id}' is {len(barcode_ref)} long, "
+            f"and the alignment reference '{aln_ref.id}' is {len(aln_ref)}. They "
+            "must be the same length, numbered the same way."
         )
         raise typer.Exit(1)
 

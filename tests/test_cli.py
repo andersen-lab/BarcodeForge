@@ -342,21 +342,26 @@ def test_barcode_command_with_alignment_reference(runner, files, mocker):
 @pytest.mark.parametrize(
     "alignment_reference, barcode_reference, message",
     [
-        # Not in the alignment, so it's added as the first row, gaps and all.
         (
             ">aln_ref\nAGCT-GCTAGCTAGCT",
             ">other\nAGCTAGCTAGCTAGCT",
-            "The alignment reference 'aln_ref' has gaps in the alignment.",
+            "The alignment reference 'aln_ref' has gaps.",
+        ),
+        # Its row in the alignment has no gaps, but step 6 reads the file.
+        (
+            ">ref_genome_id\nAGCT-AGCTAGCTAGCT",
+            ">other\nAGCTAGCTAGCTAGCT",
+            "The alignment reference 'ref_genome_id' has gaps.",
         ),
         (
             ">ref_genome_id\nAGCTAGCTAGCTAGCT",
             ">other\nAGCT-GCTAGCTAGCT",
-            "The barcode reference 'other' has gaps in the alignment.",
+            "The barcode reference 'other' has gaps.",
         ),
         (
             ">ref_genome_id\nAGCTAGCTAGCTAGCT",
             ">other\nAGCTAGCTAGCTAGC",
-            "The barcode reference 'other' is 15 long, but the alignment is 16 wide.",
+            "The barcode reference 'other' is 15 long",
         ),
     ],
 )
@@ -370,8 +375,9 @@ def test_barcode_command_rejects_bad_references(
     result = runner.invoke(app, [*args, "--alignment-reference", "aln_ref.fasta"])
     assert result.exit_code == 1
     assert f"[ERROR] {message}" in result.output
-    # It stops before faToVcf.
+    # It stops before anything runs.
     tools.assert_not_called()
+    assert not Path(WORKDIR).exists()
 
 
 def test_barcode_command_rejects_references_with_one_header(runner, files, mocker):
