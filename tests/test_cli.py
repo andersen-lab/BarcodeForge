@@ -580,12 +580,11 @@ def test_extract_auspice_data_command(runner, tmp_path):
     meta_out = tmp_path / "meta.tsv"
     tree_out = tmp_path / "tree.nwk"
 
-    # The flags keep their underscores: Freyja-process-barcodes uses these names.
     result = runner.invoke(
         app,
         ["extract-auspice-data", str(json_path)]
-        + ["--output_metadata_path", str(meta_out), "--output_tree_path", str(tree_out)]
-        + ["--include_internal_nodes", "--attributes", "country"],
+        + ["--output-metadata-path", str(meta_out), "--output-tree-path", str(tree_out)]
+        + ["--include-internal-nodes", "--attributes", "country"],
         catch_exceptions=False,
     )
     assert result.exit_code == 0, result.output
