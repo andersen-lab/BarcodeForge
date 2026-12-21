@@ -24,7 +24,7 @@ dev-requirements = [
     "pytest-mock",
     "setuptools",
     # Pinned so local runs and CI agree: ruff's default rules change between versions.
-    "ruff==0.17.7", # Linting and formatting
+    "ruff==0.17.8", # Linting and formatting
     "ty==1.4.0", # Type checking
     # Type hints for pandas; ty reports false errors without them. Kept below 3 to
     # match pandas itself, which nextstrain-augur caps below 3.
